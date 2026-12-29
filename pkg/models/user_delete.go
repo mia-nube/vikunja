@@ -263,6 +263,25 @@ func planUserDeletion(s *xorm.Session, u *user.User) (plan *userDeletionPlan, er
 	return plan, nil
 }
 
+// CheckUserDeletable returns the error DeleteUser would refuse the user or one
+// of their bots with, without changing anything. Added by mia·nube on
+// 2026-12-29, so that a caller can ask before it deletes data elsewhere.
+func CheckUserDeletable(s *xorm.Session, u *user.User) error {
+	if _, err := planUserDeletion(s, u); err != nil {
+		return err
+	}
+	bots := []*user.User{}
+	if err := s.Where("bot_owner_id = ?", u.ID).Find(&bots); err != nil {
+		return err
+	}
+	for _, bot := range bots {
+		if err := CheckUserDeletable(s, bot); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // deleteUserResidue removes what the user left on data that is kept after
 // their own projects are gone.
 func deleteUserResidue(s *xorm.Session, u *user.User, plan *userDeletionPlan) (err error) {
@@ -390,6 +409,13 @@ func DeleteUser(s *xorm.Session, u *user.User) (err error) {
 	var ownedBots []*user.User
 	if err = s.Where("bot_owner_id = ?", u.ID).Find(&ownedBots); err != nil {
 		return err
+	}
+	// Ask for all of them first: a rollback does not restore the stored files of
+	// a bot that was deleted before another one refused.
+	for _, bot := range ownedBots {
+		if err = CheckUserDeletable(s, bot); err != nil {
+			return err
+		}
 	}
 	for _, bot := range ownedBots {
 		if err = DeleteUser(s, bot); err != nil {

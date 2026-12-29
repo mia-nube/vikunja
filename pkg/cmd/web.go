@@ -34,6 +34,7 @@ import (
 	"code.vikunja.io/api/pkg/initialize"
 	"code.vikunja.io/api/pkg/license"
 	"code.vikunja.io/api/pkg/log"
+	"code.vikunja.io/api/pkg/modules/accountdeletion"
 	"code.vikunja.io/api/pkg/plugins"
 	"code.vikunja.io/api/pkg/routes"
 	"code.vikunja.io/api/pkg/utils"
@@ -141,6 +142,12 @@ var webCmd = &cobra.Command{
 		initialize.FullInit()
 	},
 	Run: func(_ *cobra.Command, _ []string) {
+		// Modified by mia·nube on 2026-12-29: starts the listener of
+		// pkg/modules/accountdeletion beside the web server when configured.
+		accountDeletion, err := accountdeletion.NewServer()
+		if err != nil {
+			log.Fatalf("Could not set up the account deletion listener: %s", err)
+		}
 
 		// Version notification
 		log.Infof("Vikunja version %s", version.Version)
@@ -184,6 +191,15 @@ var webCmd = &cobra.Command{
 			log.Info("shutting down...")
 		}()
 
+		if accountDeletion != nil {
+			go func() {
+				log.Infof("Account deletion listening on %s", accountDeletion.Addr)
+				if err := accountDeletion.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+					log.Fatalf("Account deletion listener failed: %s", err)
+				}
+			}()
+		}
+
 		// Wait for interrupt signal to gracefully shut down the server with
 		// a timeout of 10 seconds.
 		quit := make(chan os.Signal, 1)
@@ -192,6 +208,11 @@ var webCmd = &cobra.Command{
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		log.Infof("Shutting down...")
+		if accountDeletion != nil {
+			if err := accountDeletion.Shutdown(ctx); err != nil {
+				log.Errorf("Account deletion shutdown failed: %v", err)
+			}
+		}
 		if err := server.Shutdown(ctx); err != nil {
 			log.Fatalf("Server shutdown failed: %v", err)
 		}

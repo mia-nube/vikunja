@@ -93,6 +93,12 @@ const (
 	// external system is compiled in.
 	LinkAttachmentsProviders Key = `linkattachments.providers`
 
+	// Modified by mia·nube on 2026-12-29: address and bearer token of the
+	// listener through which one trusted service deletes the user of a deleted
+	// external account. Both empty (the default) means it does not exist.
+	AccountDeletionInterface Key = `accountdeletion.interface`
+	AccountDeletionToken     Key = `accountdeletion.token`
+
 	AuthLdapEnabled    Key = `auth.ldap.enabled`
 	AuthLdapHost       Key = `auth.ldap.host`
 	AuthLdapPort       Key = `auth.ldap.port`
