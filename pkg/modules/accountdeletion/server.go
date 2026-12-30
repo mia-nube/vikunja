@@ -49,6 +49,7 @@ import (
 	"code.vikunja.io/api/pkg/models"
 	"code.vikunja.io/api/pkg/user"
 
+	"xorm.io/builder"
 	"xorm.io/xorm"
 )
 
@@ -160,18 +161,45 @@ func reply(w http.ResponseWriter, status int, key, value string) {
 	}
 }
 
-// find returns every user of the identity. There can be several when the
-// provider's address changed and the person signed in again afterwards.
+// find returns every user the identity can sign in as: through the columns of
+// the user row, or through an identity linked to it. There can be several when
+// the provider's address changed and the person signed in again afterwards.
+//
+// Every login of such a user must belong to the deleted account. One that does
+// not (a local password, another issuer, another account of the same issuer)
+// means that someone can still use this user, so deleting it would take more
+// than was asked for, and "absent" would be wrong: that is errOtherIssuer, which
+// needs a person to unlink one of the two.
 func find(s *xorm.Session, i *identity) ([]*user.User, error) {
-	rows := []*user.User{}
-	if err := s.Where("subject = ?", i.Subject).OrderBy("id asc").Find(&rows); err != nil {
+	linked := []*user.Identity{}
+	if err := s.Where("subject = ?", i.Subject).Find(&linked); err != nil {
 		return nil, err
 	}
-	// Compared again here: some databases ignore case.
-	rows = slices.DeleteFunc(rows, func(u *user.User) bool { return u.Subject != i.Subject })
+	ids := []int64{}
+	for _, l := range linked {
+		// Compared again here: some databases ignore case or trailing spaces.
+		if l.Subject == i.Subject {
+			ids = append(ids, l.UserID)
+		}
+	}
+
+	rows := []*user.User{}
+	if err := s.Where("subject = ?", i.Subject).Or(builder.In("id", ids)).OrderBy("id asc").Find(&rows); err != nil {
+		return nil, err
+	}
+	rows = slices.DeleteFunc(rows, func(u *user.User) bool {
+		return u.Subject != i.Subject && !slices.Contains(ids, u.ID)
+	})
 	for _, u := range rows {
-		if !slices.Contains(i.Issuers, u.Issuer) {
-			return nil, errOtherIssuer
+		logins, err := user.GetIdentitiesByUserID(s, u.ID)
+		if err != nil {
+			return nil, err
+		}
+		logins = append(logins, &user.Identity{Issuer: u.Issuer, Subject: u.Subject})
+		for _, l := range logins {
+			if l.Subject != i.Subject || !slices.Contains(i.Issuers, l.Issuer) {
+				return nil, errOtherIssuer
+			}
 		}
 	}
 	return rows, nil

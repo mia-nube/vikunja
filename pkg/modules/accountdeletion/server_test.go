@@ -170,6 +170,105 @@ func TestDeleteBothRowsAfterAChangedIssuer(t *testing.T) {
 	db.AssertMissing(t, "users", map[string]interface{}{"id": second.ID})
 }
 
+func trash(t *testing.T, p *models.Project, by *user.User) {
+	t.Helper()
+	s := db.NewSession()
+	defer s.Close()
+	require.NoError(t, p.Delete(s, by))
+	require.NoError(t, s.Commit())
+	db.AssertExists(t, "projects", map[string]interface{}{"id": p.ID}, false)
+}
+
+func TestTrashedProjects(t *testing.T) {
+	t.Run("go with their files", func(t *testing.T) {
+		setup(t)
+		u := insertUser(t, "tidy", subject, issuer)
+		p := insertProject(t, u, 0)
+		fileID := attach(t, u, p)
+		trash(t, p, u)
+		require.True(t, fileIsStored(fileID))
+
+		code, body := post("/user/delete", subject, issuer)
+		assert.Equal(t, http.StatusOK, code)
+		assert.JSONEq(t, `{"state":"deleted"}`, body)
+		db.AssertMissing(t, "projects", map[string]interface{}{"id": p.ID})
+		db.AssertMissing(t, "files", map[string]interface{}{"id": fileID})
+		assert.False(t, fileIsStored(fileID), "the stored bytes must be gone")
+	})
+	t.Run("refuse when others could restore them", func(t *testing.T) {
+		setup(t)
+		u := insertUser(t, "sharer", subject, issuer)
+		p := insertProject(t, u, 1)
+		trash(t, p, u)
+		for _, path := range []string{"/user/lookup", "/user/delete"} {
+			code, body := post(path, subject, issuer)
+			assert.Equal(t, http.StatusConflict, code, path)
+			assert.JSONEq(t, `{"error":"shared_resources"}`, body, path)
+		}
+		db.AssertExists(t, "projects", map[string]interface{}{"id": p.ID, "owner_id": u.ID}, false)
+	})
+}
+
+func linkIdentity(t *testing.T, u *user.User, sub, iss string) {
+	t.Helper()
+	s := db.NewSession()
+	defer s.Close()
+	_, err := s.Insert(&user.Identity{UserID: u.ID, Issuer: iss, Subject: sub})
+	require.NoError(t, err)
+	require.NoError(t, s.Commit())
+}
+
+func TestLinkedIdentities(t *testing.T) {
+	refused := func(t *testing.T, u *user.User) {
+		t.Helper()
+		for _, path := range []string{"/user/lookup", "/user/delete"} {
+			code, body := post(path, subject, issuer)
+			assert.Equal(t, http.StatusConflict, code, path)
+			assert.JSONEq(t, `{"error":"other_issuer"}`, body, path)
+		}
+		db.AssertExists(t, "users", map[string]interface{}{"id": u.ID}, false)
+	}
+	t.Run("every login belongs to the deleted account", func(t *testing.T) {
+		setup(t)
+		u := insertUser(t, "moved", subject, oldIssuer)
+		linkIdentity(t, u, subject, issuer)
+		code, body := post("/user/lookup", subject, issuer, oldIssuer)
+		assert.Equal(t, http.StatusOK, code)
+		assert.JSONEq(t, `{"state":"present"}`, body)
+		code, body = post("/user/delete", subject, issuer, oldIssuer)
+		assert.Equal(t, http.StatusOK, code)
+		assert.JSONEq(t, `{"state":"deleted"}`, body)
+		db.AssertMissing(t, "users", map[string]interface{}{"id": u.ID})
+		db.AssertMissing(t, "user_identities", map[string]interface{}{"user_id": u.ID})
+	})
+	t.Run("linked to a local user", func(t *testing.T) {
+		setup(t)
+		u := insertUser(t, "local", "", user.IssuerLocal)
+		linkIdentity(t, u, subject, issuer)
+		refused(t, u)
+	})
+	t.Run("linked to the user of another account", func(t *testing.T) {
+		setup(t)
+		u := insertUser(t, "two-accounts", "another-subject", issuer)
+		linkIdentity(t, u, subject, oldIssuer)
+		refused(t, u)
+	})
+	t.Run("the user also signs in through another issuer", func(t *testing.T) {
+		setup(t)
+		u := insertUser(t, "two-logins", subject, issuer)
+		linkIdentity(t, u, "another-subject", "https://other.example.com")
+		refused(t, u)
+	})
+	t.Run("the identity of someone else does not matter", func(t *testing.T) {
+		setup(t)
+		other := insertUser(t, "someone", "", user.IssuerLocal)
+		linkIdentity(t, other, strings.ToUpper(subject)+"x", issuer)
+		code, body := post("/user/delete", subject, issuer)
+		assert.Equal(t, http.StatusOK, code)
+		assert.JSONEq(t, `{"state":"absent"}`, body)
+	})
+}
+
 func TestRefusalsChangeNothing(t *testing.T) {
 	t.Run("a project others use", func(t *testing.T) {
 		setup(t)
