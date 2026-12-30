@@ -59,7 +59,7 @@ type LinkSharing struct {
 	SharingType SharingType `xorm:"bigint INDEX not null default 0" json:"sharing_type" valid:"length(0|2)" maximum:"2" default:"0" readOnly:"true" doc:"The kind of this link, derived from whether a password was set: 0 = undefined, 1 = without password, 2 = with password."`
 
 	// The password of this link share. You can only set it, not retrieve it after the link share has been created.
-	Password string `xorm:"text null" json:"password" writeOnly:"true" doc:"The password protecting this link share. Write-only: it can be set on create but is never returned."`
+	Password string `xorm:"text null" json:"password" valid:"bcrypt_password~Password must be between 8 and 72 bytes." writeOnly:"true" doc:"Optional password for this link share (8 to 72 bytes). Set on creation and never returned."`
 
 	// The user who shared this project
 	SharedBy   *user.User `xorm:"-" json:"shared_by" readOnly:"true" doc:"The user who created this link share."`
@@ -205,11 +205,7 @@ func (share *LinkSharing) Create(s *xorm.Session, a web.Auth) (err error) {
 // @Failure 500 {object} models.Message "Internal error"
 // @Router /projects/{project}/shares/{share} [get]
 func (share *LinkSharing) ReadOne(s *xorm.Session, _ web.Auth) (err error) {
-	query := s.Where("id = ?", share.ID)
-	if share.ProjectID != 0 {
-		query = query.And("project_id = ?", share.ProjectID)
-	}
-	exists, err := query.Get(share)
+	exists, err := s.Where("id = ? AND project_id = ?", share.ID, share.ProjectID).Get(share)
 	if err != nil {
 		return err
 	}
@@ -275,12 +271,9 @@ func (share *LinkSharing) ReadAll(s *xorm.Session, a web.Auth, search string, pa
 		userIDs = append(userIDs, s.SharedByID)
 	}
 
-	users := make(map[int64]*user.User)
-	if len(userIDs) > 0 {
-		err = s.In("id", userIDs).Find(&users)
-		if err != nil {
-			return nil, 0, 0, err
-		}
+	users, err := user.GetUsersByIDs(s, userIDs)
+	if err != nil {
+		return nil, 0, 0, err
 	}
 
 	for _, s := range shares {
@@ -333,10 +326,22 @@ func GetLinkShareByHash(s *xorm.Session, hash string) (share *LinkSharing, err e
 	if err != nil {
 		return
 	}
+	if has {
+		has, err = linkShareProjectIsLive(s, share)
+		if err != nil {
+			return
+		}
+	}
 	if !has {
 		return share, ErrProjectShareDoesNotExist{Hash: hash}
 	}
 	return
+}
+
+func linkShareProjectIsLive(s *xorm.Session, share *LinkSharing) (bool, error) {
+	return s.Table("projects").
+		Where(builder.And(builder.Eq{"id": share.ProjectID}, builder.IsNull{"deleted_at"})).
+		Exist()
 }
 
 // GetProjectByShareHash returns a link share by its hash
@@ -356,6 +361,12 @@ func GetLinkShareByID(s *xorm.Session, id int64) (share *LinkSharing, err error)
 	has, err := s.Where("id = ?", id).Get(share)
 	if err != nil {
 		return
+	}
+	if has {
+		has, err = linkShareProjectIsLive(s, share)
+		if err != nil {
+			return
+		}
 	}
 	if !has {
 		return share, ErrProjectShareDoesNotExist{ID: id}

@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/getsentry/sentry-go"
+	"github.com/prometheus/client_golang/prometheus"
 
 	"code.vikunja.io/api/pkg/config"
 	"code.vikunja.io/api/pkg/errorreport"
@@ -38,17 +39,36 @@ import (
 
 var pubsub *gochannel.GoChannel
 
-// activeHandlers tracks in-flight event handler goroutines so the test
-// endpoint can wait for them to finish before truncating tables.
-var activeHandlers sync.WaitGroup
+type handlerTracker struct {
+	idle    *sync.Cond
+	pending int
+}
 
-// WaitForPendingHandlers blocks until all currently in-flight event handler
-// goroutines have completed (including retries). This is intended for the
-// testing endpoint to avoid connection starvation: async handlers from the
-// previous test can hold SQLite connections, starving the next test's seed
-// request.
+var activeHandlers = handlerTracker{idle: sync.NewCond(&sync.Mutex{})}
+
+func (h *handlerTracker) start() {
+	h.idle.L.Lock()
+	h.pending++
+	h.idle.L.Unlock()
+}
+
+func (h *handlerTracker) finish() {
+	h.idle.L.Lock()
+	defer h.idle.L.Unlock()
+	h.pending--
+	if h.pending == 0 {
+		h.idle.Broadcast()
+	}
+}
+
+// WaitForPendingHandlers drains in-flight handlers before test fixtures are reset.
 func WaitForPendingHandlers() {
-	activeHandlers.Wait()
+	activeHandlers.idle.L.Lock()
+	defer activeHandlers.idle.L.Unlock()
+	// A redelivery may start while a drain waiter is waking up.
+	for activeHandlers.pending > 0 {
+		activeHandlers.idle.Wait()
+	}
 }
 
 // Event represents the event interface used by all events
@@ -86,7 +106,8 @@ func InitEvents() (err error) {
 		return err
 	}
 
-	metricsBuilder := metrics.NewPrometheusMetricsBuilder(vmetrics.GetRegistry(), "", "")
+	registry := vmetrics.GetRegistry()
+	metricsBuilder := metrics.NewPrometheusMetricsBuilder(registry, "", "")
 	metricsBuilder.AddPrometheusRouterMetrics(router)
 
 	pubsub = gochannel.NewGoChannel(
@@ -124,13 +145,11 @@ func InitEvents() (err error) {
 		return nil
 	})
 
-	// handlerTracker is a middleware that tracks in-flight handlers via the
-	// activeHandlers WaitGroup. It wraps the entire processing chain
-	// (including retries) so WaitForPendingHandlers() can drain all work.
+	// Include retries in the drain.
 	handlerTracker := func(h message.HandlerFunc) message.HandlerFunc {
 		return func(msg *message.Message) ([]*message.Message, error) {
-			activeHandlers.Add(1)
-			defer activeHandlers.Done()
+			activeHandlers.start()
+			defer activeHandlers.finish()
 			return h(msg)
 		}
 	}
@@ -150,11 +169,7 @@ func InitEvents() (err error) {
 		middleware.Recoverer,
 	)
 
-	for topic, funcs := range listeners {
-		for _, handler := range funcs {
-			router.AddConsumerHandler(topic+"."+handler.Name(), topic, pubsub, handler.Handle)
-		}
-	}
+	registerHandlers(router, registry)
 
 	return router.Run(context.Background())
 }
@@ -186,8 +201,8 @@ func InitEventsForTesting(ctx context.Context) (<-chan struct{}, error) {
 
 	handlerTracker := func(h message.HandlerFunc) message.HandlerFunc {
 		return func(msg *message.Message) ([]*message.Message, error) {
-			activeHandlers.Add(1)
-			defer activeHandlers.Done()
+			activeHandlers.start()
+			defer activeHandlers.finish()
 			return h(msg)
 		}
 	}
@@ -204,11 +219,7 @@ func InitEventsForTesting(ctx context.Context) (<-chan struct{}, error) {
 		middleware.Recoverer,
 	)
 
-	for topic, funcs := range listeners {
-		for _, handler := range funcs {
-			router.AddConsumerHandler(topic+"."+handler.Name(), topic, pubsub, handler.Handle)
-		}
-	}
+	registerHandlers(router, nil)
 
 	ready := router.Running()
 	go func() {
@@ -217,6 +228,19 @@ func InitEventsForTesting(ctx context.Context) (<-chan struct{}, error) {
 		}
 	}()
 	return ready, nil
+}
+
+func registerHandlers(router *message.Router, registry prometheus.Registerer) {
+	// Inside Retry so backoff never holds a slot. All topics share the same limit.
+	if limit := handlerLimit(config.DatabaseType.GetString(), config.DatabaseMaxOpenConnections.GetInt()); limit > 0 {
+		router.AddMiddleware(limitHandlers(limit, registry))
+	}
+
+	for topic, funcs := range listeners {
+		for _, handler := range funcs {
+			router.AddConsumerHandler(topic+"."+handler.Name(), topic, pubsub, handler.Handle)
+		}
+	}
 }
 
 // Dispatch dispatches an event

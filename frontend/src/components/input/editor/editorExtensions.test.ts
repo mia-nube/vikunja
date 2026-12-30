@@ -1,12 +1,14 @@
+// @vitest-environment jsdom
+// happy-dom doesn't parse svg tr/td as foreign elements.
 import {describe, it, expect, afterEach, beforeEach, vi} from 'vitest'
 import {createPinia, setActivePinia} from 'pinia'
 import {nextTick, ref} from 'vue'
 import {Editor} from '@tiptap/core'
-import {createEditorExtensions, type EditorExtensionDeps} from './editorExtensions'
+import {createEditorExtensions, parseEditorHTML, type EditorExtensionDeps} from './editorExtensions'
 import {queryClient} from '@/client/queryClient'
 import {attachmentKeys} from '@/client/queries/attachments'
 
-const {getBlobUrl} = vi.hoisted(() => ({getBlobUrl: vi.fn(async () => ({data: new Blob(['bytes'])}))}))
+const {getBlobUrl} = vi.hoisted(() => ({getBlobUrl: vi.fn(async () => ({data: new Blob(['bytes'], {type: 'image/png'})}))}))
 
 vi.mock('@/client/generated', () => ({taskAttachmentsDownload: getBlobUrl}))
 
@@ -14,6 +16,9 @@ const API_URL = 'http://localhost:3456'
 window.API_URL = API_URL
 
 const ATTACHMENT_URL = `${API_URL}/api/v2/tasks/5/attachments/9`
+
+// Undestroyed views flush their DOM observer on a timer after the environment is gone.
+const editors: Editor[] = []
 
 function createEditor(content: string) {
 	const holder = document.createElement('div')
@@ -37,6 +42,7 @@ function createEditor(content: string) {
 		extensions: createEditorExtensions(deps),
 		content,
 	})
+	editors.push(editor)
 
 	return {editor, holder}
 }
@@ -56,10 +62,19 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+	editors.splice(0).forEach(editor => editor.destroy())
 	document.body.innerHTML = ''
 })
 
 describe('CustomImage attachment id', () => {
+	it('keeps the placeholder for a non-image attachment', async () => {
+		getBlobUrl.mockResolvedValueOnce({data: new Blob(['content'], {type: 'text/html'})})
+		const {editor} = createEditor(`<p><img src="${ATTACHMENT_URL}"></p>`)
+		await settle()
+		expect(editor.view.dom.querySelector('img')!.getAttribute('src')).toBe('#')
+		expect(URL.createObjectURL).not.toHaveBeenCalled()
+	})
+
 	it('resolves the blob url for a freshly inserted image', async () => {
 		const {editor} = createEditor('<p>hi</p>')
 
@@ -189,5 +204,114 @@ describe('CustomTableCell backgroundColor', () => {
 
 		expect(editor.getHTML()).not.toContain('position')
 		expect(editor.view.dom.querySelector('td')!.getAttribute('style') ?? '').not.toContain('position')
+	})
+})
+
+describe('table cell spans', () => {
+	function spans(html: string) {
+		const {editor} = createEditor(html)
+		const attrs: {colspan: number, rowspan: number}[] = []
+		editor.state.doc.descendants(node => {
+			if (node.type.name === 'tableCell' || node.type.name === 'tableHeader') {
+				attrs.push({colspan: node.attrs.colspan, rowspan: node.attrs.rowspan})
+			}
+		})
+		return attrs
+	}
+
+	function firstColspanPerTable(editor: Editor) {
+		const colspans: number[] = []
+		editor.state.doc.descendants(node => {
+			if (node.type.name === 'table') {
+				colspans.push(node.firstChild!.firstChild!.attrs.colspan)
+			}
+		})
+		return colspans
+	}
+
+	it('keeps a normal span', () => {
+		expect(spans('<table><tr><td colspan="2" rowspan="3">x</td></tr></table>'))
+			.toEqual([{colspan: 2, rowspan: 3}])
+	})
+
+	it('keeps tables within the cell budget and drops the grid of later ones', () => {
+		// 6000 implied cells each, the second overruns the remaining budget
+		const table = `<table><tr>${'<td colspan="100">x</td>'.repeat(30)}</tr></table>`
+		const {editor} = createEditor('')
+		editor.commands.setContent(parseEditorHTML(editor, table + table))
+
+		expect(firstColspanPerTable(editor)).toEqual([100])
+	})
+
+	it.each([
+		['a rowspan', '<table><tr><td rowspan="100000000">x</td></tr></table>'],
+		['svg table parts', '<svg><tr><td colspan="20000">x</td></tr></svg>'],
+	])('drops the grid implied by %s', (_name, html) => {
+		const {editor} = createEditor('')
+		editor.commands.setContent(parseEditorHTML(editor, html))
+
+		expect(firstColspanPerTable(editor)).toEqual([])
+		expect(editor.getText()).toContain('x')
+	})
+})
+
+describe('markdown link input rule', () => {
+	function type(editor: Editor, text: string) {
+		for (const char of text) {
+			const {from, to} = editor.state.selection
+			const handled = editor.view.someProp('handleTextInput', f => f(editor.view, from, to, char, () => editor.state.tr.insertText(char, from, to)))
+			if (!handled) {
+				editor.view.dispatch(editor.state.tr.insertText(char, from, to))
+			}
+		}
+	}
+
+	it('turns typed [text](url) into a link', () => {
+		const {editor} = createEditor('')
+		editor.commands.focus()
+		type(editor, 'see [example link](https://example.org)')
+
+		expect(editor.getHTML()).toContain('<a')
+		expect(editor.getHTML()).toContain('href="https://example.org"')
+		expect(editor.getText()).toBe('see example link')
+	})
+
+	it('leaves a disallowed protocol as text', () => {
+		const {editor} = createEditor('')
+		editor.commands.focus()
+		type(editor, '[x](javascript:alert(1))')
+
+		expect(editor.getHTML()).not.toContain('<a')
+	})
+})
+
+describe('bare web links in preview', () => {
+	it('displays links without adding them to the editor document', () => {
+		const source = [
+			'<p>Read https://example.org/docs and https://example.org/a_(b)?x=1&amp;y=2.</p>',
+			'<p>[Literal](https://example.org/literal)</p>',
+			'<p><a href="https://example.org/named">Named</a> <code>https://example.org/inline-code</code></p>',
+			'<pre><code>https://example.org/code-block</code></pre>',
+			'<p>ftp://example.org/file www.example.org user@example.org</p>',
+		].join('')
+		const {editor, holder} = createEditor('')
+		editor.chain().setMeta('preventAutolink', true).setContent(parseEditorHTML(editor, source)).run()
+		const stored = editor.getHTML()
+		const hrefs = () => [...holder.querySelectorAll('a')].map(link => link.getAttribute('href'))
+
+		editor.setEditable(false, false)
+		expect(hrefs()).toEqual(['https://example.org/docs', 'https://example.org/a_(b)?x=1&y=2', 'https://example.org/named'])
+		expect(holder.querySelector('p')?.innerHTML).toContain('</a>.')
+		expect(editor.getHTML()).toBe(stored)
+		expect(stored).toContain('<p>Read https://example.org/docs and https://example.org/a_(b)?x=1&amp;y=2.</p>')
+
+		editor.setEditable(true, false)
+		expect(hrefs()).toEqual(['https://example.org/named'])
+		expect(editor.getHTML()).toBe(stored)
+
+		editor.chain().setMeta('preventAutolink', true).setContent(parseEditorHTML(editor, stored)).run()
+		editor.setEditable(false, false)
+		expect(hrefs()).toEqual(['https://example.org/docs', 'https://example.org/a_(b)?x=1&y=2', 'https://example.org/named'])
+		expect(editor.getHTML()).toBe(stored)
 	})
 })

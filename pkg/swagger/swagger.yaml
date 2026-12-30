@@ -261,7 +261,7 @@ definitions:
         minLength: 1
         type: string
       token:
-        description: The actual api key. Only visible after creation.
+        description: The actual api key. Only visible upon creation or rotation.
         type: string
     type: object
   models.APITokenRoute:
@@ -271,7 +271,8 @@ definitions:
   models.Bucket:
     properties:
       count:
-        description: The number of tasks currently in this bucket
+        description: The number of tasks currently in this bucket. On the bucket list,
+          only filled with expand=count.
         type: integer
       created:
         description: A timestamp when this bucket was created. You cannot change this
@@ -530,6 +531,15 @@ definitions:
         description: A timestamp when this project was created. You cannot change
           this value.
         type: string
+      deleted_at:
+        description: When this project was moved to the trash. Trashed projects are
+          removed permanently 30 days later.
+        type: string
+      deleted_by:
+        allOf:
+        - $ref: '#/definitions/user.User'
+        description: The user who moved this project to the trash. Only present on
+          trashed projects.
       description:
         description: The description of the project.
         type: string
@@ -541,7 +551,8 @@ definitions:
         description: The unique, numeric id of this project.
         type: integer
       identifier:
-        description: The unique project short identifier. Used to build task identifiers.
+        description: The project short identifier, unique among the projects its creator
+          can access. Used to build task identifiers.
         maxLength: 10
         minLength: 0
         type: string
@@ -552,6 +563,8 @@ definitions:
         description: True if a project is a favorite. Favorite projects show up in
           a separate parent project. This value depends on the user making the call
           to the api.
+        type: boolean
+      is_shared:
         type: boolean
       max_permission:
         $ref: '#/definitions/models.Permission'
@@ -847,8 +860,8 @@ definitions:
         type: array
       bucket_id:
         description: |-
-          The bucket id. Will only be populated when the task is accessed via a view with buckets.
-          Can be used to move a task between buckets. In that case, the new bucket must be in the same view as the old one.
+          The bucket id. Populated for the view with buckets the task is read through.
+          Task updates never move the task; use the task-bucket endpoint for that.
         type: integer
       buckets:
         description: All buckets across all views this task is part of. Only present
@@ -883,6 +896,10 @@ definitions:
           A timestamp when this task was deleted. Soft-deleted tasks are kept for 30 days before they are removed permanently.
           omitzero keeps the field out of the JSON of regular tasks — it only ever appears on soft-deleted ones (the later trash listing).
         type: string
+      deleted_by:
+        allOf:
+        - $ref: '#/definitions/user.User'
+        description: Null for tasks soft-deleted before this was tracked.
       description:
         description: The task description.
         type: string
@@ -1044,6 +1061,8 @@ definitions:
         type: string
       filter_include_nulls:
         description: If set to true, the result will also include null values
+        type: boolean
+      include_subprojects:
         type: boolean
       order_by:
         description: The query parameter to order the items by. This can be either
@@ -1246,6 +1265,10 @@ definitions:
         description: Whether the member is an admin of the team. See the docs for
           more about what a team admin can do
         type: boolean
+      bot_owner:
+        allOf:
+        - $ref: '#/definitions/user.User'
+        description: The user who created this bot. Only set for bot users.
       bot_owner_id:
         description: |-
           BotOwnerID is the ID of the owning (human) user if this user is a bot.
@@ -1264,6 +1287,7 @@ definitions:
         type: integer
       name:
         description: The full name of the user.
+        maxLength: 250
         type: string
       updated:
         description: A timestamp when this task was last updated. You cannot change
@@ -1345,6 +1369,7 @@ definitions:
       language:
         type: string
       name:
+        maxLength: 250
         type: string
       overdue_tasks_reminders_enabled:
         type: boolean
@@ -1359,6 +1384,10 @@ definitions:
     type: object
   models.UserWithPermission:
     properties:
+      bot_owner:
+        allOf:
+        - $ref: '#/definitions/user.User'
+        description: The user who created this bot. Only set for bot users.
       bot_owner_id:
         description: |-
           BotOwnerID is the ID of the owning (human) user if this user is a bot.
@@ -1377,6 +1406,7 @@ definitions:
         type: integer
       name:
         description: The full name of the user.
+        maxLength: 250
         type: string
       permission:
         $ref: '#/definitions/models.Permission'
@@ -1414,6 +1444,13 @@ definitions:
       id:
         description: The generated ID of this webhook target
         type: integer
+      is_enabled:
+        description: Disabled webhooks do not deliver events.
+        type: boolean
+      owner:
+        allOf:
+        - $ref: '#/definitions/user.User'
+        description: The user whose access controls delivery.
       project_id:
         description: The project ID of the project this webhook target belongs to
         type: integer
@@ -1522,6 +1559,10 @@ definitions:
     properties:
       auth_provider:
         type: string
+      bot_owner:
+        allOf:
+        - $ref: '#/definitions/user.User'
+        description: The user who created this bot. Only set for bot users.
       bot_owner_id:
         description: |-
           BotOwnerID is the ID of the owning (human) user if this user is a bot.
@@ -1544,6 +1585,7 @@ definitions:
         type: string
       name:
         description: The full name of the user.
+        maxLength: 250
         type: string
       status:
         $ref: '#/definitions/user.Status'
@@ -1577,7 +1619,18 @@ definitions:
     properties:
       imprint_url:
         type: string
+      links:
+        items:
+          $ref: '#/definitions/shared.LegalLink'
+        type: array
       privacy_policy_url:
+        type: string
+    type: object
+  shared.LegalLink:
+    properties:
+      text:
+        type: string
+      url:
         type: string
     type: object
   shared.LocalAuthInfo:
@@ -1750,6 +1803,10 @@ definitions:
     type: object
   user.User:
     properties:
+      bot_owner:
+        allOf:
+        - $ref: '#/definitions/user.User'
+        description: The user who created this bot. Only set for bot users.
       bot_owner_id:
         description: |-
           BotOwnerID is the ID of the owning (human) user if this user is a bot.
@@ -1768,6 +1825,7 @@ definitions:
         type: integer
       name:
         description: The full name of the user.
+        maxLength: 250
         type: string
       updated:
         description: A timestamp when this task was last updated. You cannot change
@@ -1859,6 +1917,10 @@ definitions:
     properties:
       auth_provider:
         type: string
+      bot_owner:
+        allOf:
+        - $ref: '#/definitions/user.User'
+        description: The user who created this bot. Only set for bot users.
       bot_owner_id:
         description: |-
           BotOwnerID is the ID of the owning (human) user if this user is a bot.
@@ -1883,6 +1945,7 @@ definitions:
         type: boolean
       name:
         description: The full name of the user.
+        maxLength: 250
         type: string
       pending_email:
         type: string
@@ -1902,6 +1965,7 @@ definitions:
     properties:
       code:
         type: integer
+      details: {}
       i18n_params:
         additionalProperties:
           type: string
@@ -3618,7 +3682,8 @@ paths:
       - project
   /projects/{id}:
     delete:
-      description: Delets a project
+      description: Moves a project and all its sub-projects to the trash. They are
+        deleted permanently after 30 days.
       parameters:
       - description: Project ID
         in: path
@@ -4159,6 +4224,11 @@ paths:
         name: view
         required: true
         type: integer
+      - description: If set to `count`, each bucket includes the number of tasks in
+          it. Costs one query per bucket.
+        in: query
+        name: expand
+        type: string
       produces:
       - application/json
       responses:
@@ -4240,6 +4310,12 @@ paths:
         name: view
         required: true
         type: integer
+      - description: If true, also returns tasks from all descendant subprojects the
+          user can access. Their position in this view is stored separately from the
+          one in their own project's views.
+        in: query
+        name: include_subprojects
+        type: boolean
       - description: The page number. Used for pagination. If not provided, the first
           page of results is returned.
         in: query
@@ -6312,8 +6388,8 @@ paths:
       consumes:
       - application/json
       description: Copies a task with all its properties (labels, assignees, attachments,
-        reminders) into the same project. Creates a "copied from" relation between
-        the new and original task.
+        references, reminders) into the same project. Creates a "copied from" relation
+        between the new and original task.
       parameters:
       - description: The task ID to duplicate
         in: path

@@ -113,6 +113,8 @@ const (
 	ActionTaskCreated           = "task.created"
 	ActionTaskUpdated           = "task.updated"
 	ActionTaskDeleted           = "task.deleted"
+	ActionTaskRestored          = "task.restored"
+	ActionTaskPurged            = "task.purged"
 	ActionTaskAssigneeAdded     = "task.assignee.added"
 	ActionTaskAssigneeRemoved   = "task.assignee.removed"
 	ActionTaskCommentCreated    = "task.comment.created"
@@ -120,12 +122,17 @@ const (
 	ActionTaskCommentDeleted    = "task.comment.deleted"
 	ActionTaskAttachmentCreated = "task.attachment.created"
 	ActionTaskAttachmentDeleted = "task.attachment.deleted"
+	ActionTaskReferenceCreated  = "task.reference.created"
+	ActionTaskReferenceUpdated  = "task.reference.updated"
+	ActionTaskReferenceDeleted  = "task.reference.deleted"
 	ActionTaskRelationCreated   = "task.relation.created"
 	ActionTaskRelationDeleted   = "task.relation.deleted"
 
 	ActionProjectCreated        = "project.created"
 	ActionProjectUpdated        = "project.updated"
 	ActionProjectDeleted        = "project.deleted"
+	ActionProjectRestored       = "project.restored"
+	ActionProjectPurged         = "project.purged"
 	ActionProjectSharedWithUser = "project.shared.user"
 	ActionProjectSharedWithTeam = "project.shared.team"
 
@@ -143,6 +150,7 @@ const (
 	ActionAdminUserPasswordSet       = "admin.user.password.set"        // #nosec G101 -- action identifier, not a credential
 	ActionAdminUserPasswordResetSent = "admin.user.password_reset.sent" // #nosec G101
 	ActionAdminUserDeleted           = "admin.user.deleted"
+	ActionAdminUserSettingsUpdated   = "admin.user.settings.updated"
 	ActionAdminProjectOwnerChanged   = "admin.project.owner.changed"
 	ActionAdminUsersListed           = "admin.users.listed"
 	ActionAdminAccessDenied          = "admin.access.denied"

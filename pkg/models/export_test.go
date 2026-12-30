@@ -17,6 +17,7 @@
 package models
 
 import (
+	"archive/zip"
 	"bytes"
 	"encoding/json"
 	"os"
@@ -143,4 +144,49 @@ func TestHandleUserDataExport(t *testing.T) {
 			assertBlobMissing(t, id)
 		}
 	})
+}
+
+func TestReplaceExportFileID(t *testing.T) {
+	t.Run("replaces a missing export", func(t *testing.T) {
+		db.LoadAndAssertFixtures(t)
+		s := db.NewSession()
+		defer s.Close()
+
+		require.NoError(t, replaceExportFileID(s, 15, 0, 2))
+		require.NoError(t, s.Commit())
+		db.AssertExists(t, "users", map[string]interface{}{"id": 15, "export_file_id": 2}, false)
+	})
+	t.Run("replaces the expected export", func(t *testing.T) {
+		db.LoadAndAssertFixtures(t)
+		s := db.NewSession()
+		defer s.Close()
+
+		require.NoError(t, replaceExportFileID(s, 1, 1, 2))
+		require.NoError(t, s.Commit())
+		db.AssertExists(t, "users", map[string]interface{}{"id": 1, "export_file_id": 2}, false)
+	})
+	t.Run("keeps a pointer that changed since it was read", func(t *testing.T) {
+		db.LoadAndAssertFixtures(t)
+		s := db.NewSession()
+		defer s.Close()
+
+		require.Error(t, replaceExportFileID(s, 1, 3, 2))
+		require.NoError(t, s.Commit())
+		db.AssertExists(t, "users", map[string]interface{}{"id": 1, "export_file_id": 1}, false)
+	})
+}
+
+func TestExportTaskAttachmentsSkipsMissingFileRows(t *testing.T) {
+	db.LoadAndAssertFixtures(t)
+	files.InitTestFileFixtures(t)
+	s := db.NewSession()
+	defer s.Close()
+	var buf bytes.Buffer
+	w := zip.NewWriter(&buf)
+	require.NoError(t, exportTaskAttachments(s, w, []int64{1, 34}))
+	require.NoError(t, w.Close())
+	r, err := zip.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+	require.NoError(t, err)
+	require.Len(t, r.File, 1)
+	assert.Equal(t, "files/1", r.File[0].Name)
 }

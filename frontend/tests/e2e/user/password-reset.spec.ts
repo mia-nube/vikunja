@@ -1,4 +1,3 @@
-import {setupApiUrl} from '../../support/authenticateUser'
 import {test, expect} from '../../support/fixtures'
 import {UserFactory, type UserAttributes} from '../../factories/user'
 import {TokenFactory, type TokenAttributes} from '../../factories/token'
@@ -7,7 +6,6 @@ test.describe('Password Reset', () => {
 	let user: UserAttributes
 
 	test.beforeEach(async ({page, apiContext}) => {
-		await setupApiUrl(page)
 		const users = await UserFactory.create(1)
 		user = users[0] as UserAttributes
 	})
@@ -21,6 +19,9 @@ test.describe('Password Reset', () => {
 
 		const newPassword = 'newSecurePassword123'
 		await page.locator('input[id=password]').fill(newPassword)
+		await page.getByRole('button', {name: 'Show the password', exact: true}).click()
+		await expect(page.locator('#password')).toHaveValue(newPassword)
+		await expect(page.locator('#password-error')).toBeHidden()
 		await page.locator('button').filter({hasText: 'Reset your password'}).click()
 
 		await expect(page.locator('.message.success')).toContainText('The password was updated successfully.')

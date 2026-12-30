@@ -83,14 +83,14 @@ func ListUsers(s *xorm.Session, search string, currentUser *User, opts *ProjectU
 				conds = append(conds,
 					db.ILIKE("name", queryPart),
 					db.ILIKE("username", queryPart),
-					db.ILIKE("email", queryPart),
+					builder.Eq{"email": queryPart, "discoverable_by_email": true},
 				)
 				continue
 			}
 
 			var usernameCond builder.Cond = builder.Eq{"username": queryPart}
 			if db.Type() == schemas.POSTGRES {
-				usernameCond = builder.Expr("username ILIKE ?", queryPart)
+				usernameCond = builder.Expr("LOWER(username) = LOWER(?)", queryPart)
 			}
 			if db.Type() == schemas.SQLITE {
 				usernameCond = builder.Expr("username = ? COLLATE NOCASE", queryPart)
@@ -161,6 +161,36 @@ func ListUsers(s *xorm.Session, search string, currentUser *User, opts *ProjectU
 		}
 	}
 
+	// Fuzzy matching is exempt: it only lists users who already have access
+	// to the project, so restricting it would hide shared outsiders.
+	if config.ServiceRestrictSearchToExternalTeams.GetBool() && !opts.MatchFuzzily {
+		var inExternalTeam bool
+		inExternalTeam, err = s.
+			Table("team_members").
+			Join("INNER", "teams", "teams.id = team_members.team_id").
+			Where(builder.And(
+				builder.Eq{"team_members.user_id": currentUser.ID},
+				builder.Neq{"teams.external_id": ""},
+			)).
+			Exist()
+		if err != nil {
+			return nil, err
+		}
+
+		if inExternalTeam {
+			cond = builder.And(
+				cond,
+				builder.Or(
+					builder.In("id", externalTeamMemberIDs),
+					builder.And(
+						builder.In("email", queryParts),
+						builder.Eq{"discoverable_by_email": true},
+					),
+				),
+			)
+		}
+	}
+
 	notSomeoneElsesBot := builder.Or(
 		builder.IsNull{"bot_owner_id"},
 		builder.Eq{"bot_owner_id": 0},
@@ -193,6 +223,9 @@ func ListUsers(s *xorm.Session, search string, currentUser *User, opts *ProjectU
 			builder.Or(botSearchConds...),
 		)
 	}
+	if opts.AdditionalCond != nil {
+		ownBotCond = builder.And(ownBotCond, opts.AdditionalCond)
+	}
 
 	err = s.
 		Where(builder.Or(
@@ -205,7 +238,7 @@ func ListUsers(s *xorm.Session, search string, currentUser *User, opts *ProjectU
 outer:
 	for _, u := range users {
 		for _, part := range strings.Split(search, ",") {
-			if u.Email == part {
+			if u.Email == part && (!opts.MatchFuzzily || u.DiscoverableByEmail) {
 				continue outer
 			}
 		}

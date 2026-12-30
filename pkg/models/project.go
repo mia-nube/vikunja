@@ -44,8 +44,8 @@ type Project struct {
 	Title string `xorm:"varchar(250) not null" json:"title" valid:"required,runelength(1|250)" minLength:"1" maxLength:"250" doc:"The title of the project. You'll see this in the overview."`
 	// The description of the project.
 	Description string `xorm:"longtext null" json:"description" doc:"The description of the project."`
-	// The unique project short identifier. Used to build task identifiers.
-	Identifier string `xorm:"varchar(10) null" json:"identifier" valid:"runelength(0|10)" minLength:"0" maxLength:"10" doc:"The unique project short identifier. Used to build task identifiers (e.g. PROJ-123)."`
+	// The project short identifier, unique among the projects its creator can access. Used to build task identifiers.
+	Identifier string `xorm:"varchar(10) null" json:"identifier" valid:"runelength(0|10)" minLength:"0" maxLength:"10" doc:"The project short identifier, unique among the projects its creator can access. Used to build task identifiers (e.g. PROJ-123)."`
 	// The hex color of this project
 	HexColor string `xorm:"varchar(6) null" json:"hex_color" valid:"hexcolor" maxLength:"7" doc:"The hex color of this project, without the leading #."`
 
@@ -60,7 +60,7 @@ type Project struct {
 	IsArchived bool `xorm:"not null default false" json:"is_archived" query:"is_archived" doc:"Whether the project is archived. Archived projects are read-only."`
 
 	// The id of the file this project has set as background
-	BackgroundFileID int64 `xorm:"null" json:"-"`
+	BackgroundFileID int64 `xorm:"null index" json:"-"`
 	// Holds extra information about the background set since some background providers require attribution or similar. If not null, the background can be accessed at /projects/{projectID}/background
 	BackgroundInformation interface{} `xorm:"-" json:"background_information" readOnly:"true" doc:"Extra information about the background (e.g. attribution). When not null, the background is available at /projects/{projectID}/background."`
 	// Contains a very small version of the project background to use as a blurry preview until the actual background is loaded. Check out https://blurha.sh/ to learn how it works.
@@ -80,11 +80,22 @@ type Project struct {
 
 	Expand        ProjectExpandable `xorm:"-" json:"-" query:"expand"`
 	MaxPermission *Permission       `xorm:"-" json:"max_permission" readOnly:"true" doc:"The maximum permission the requesting user has on this project (0 = read, 1 = read/write, 2 = admin), or null when the permission was not computed for this response."`
+	IsShared      bool              `xorm:"-" json:"is_shared" readOnly:"true" doc:"Whether this project or one of its parent projects is shared with other users or teams. Link shares do not count."`
 
 	// A timestamp when this project was created. You cannot change this value.
 	Created time.Time `xorm:"created not null" json:"created" readOnly:"true" doc:"A timestamp when this project was created. You cannot change this value."`
 	// A timestamp when this project was last updated. You cannot change this value.
 	Updated time.Time `xorm:"updated not null" json:"updated" readOnly:"true" doc:"A timestamp when this project was last updated. You cannot change this value."`
+	// When this project was moved to the trash. Trashed projects are removed permanently 30 days later.
+	DeletedAt time.Time `xorm:"deleted datetime null INDEX 'deleted_at'" json:"deleted_at,omitzero" readOnly:"true" doc:"When this project was moved to the trash. Trashed projects are removed permanently 30 days later."`
+	// The user who moved this project to the trash. Only present on trashed projects.
+	DeletedBy   *user.User `xorm:"-" json:"deleted_by,omitempty" readOnly:"true" doc:"The user who moved this project to the trash. Only present on trashed projects."`
+	DeletedByID int64      `xorm:"bigint null 'deleted_by_id'" json:"-"`
+
+	LastPurgedAt time.Time `xorm:"null" json:"-"`
+
+	AccessLossCleanup   AccessLossCleanup `xorm:"-" json:"-"`
+	AskBeforeAccessLoss bool              `xorm:"-" json:"-"`
 
 	web.CRUDable    `xorm:"-" json:"-"`
 	web.Permissions `xorm:"-" json:"-"`
@@ -524,18 +535,33 @@ func GetProjectSimpleByID(s *xorm.Session, projectID int64) (project *Project, e
 	return p.memoCopy(), nil
 }
 
-// GetProjectSimpleByIdentifier gets a project by its textual identifier (e.g. "PROJ").
-// Identifiers are stored uppercase, so the lookup normalizes the input.
-func GetProjectSimpleByIdentifier(s *xorm.Session, identifier string) (project *Project, err error) {
-	project, exists, err := getProjectSimple(s, builder.Eq{"identifier": strings.ToUpper(identifier)})
+// GetProjectSimpleByIdentifier resolves a textual identifier (e.g. "PROJ") among the projects a can read.
+// A share can make an identifier ambiguous for a user: their own project wins, then the oldest.
+func GetProjectSimpleByIdentifier(s *xorm.Session, a web.Auth, identifier string) (*Project, error) {
+	accessible, err := accessibleProjectIDsCond(s, a, "id")
 	if err != nil {
 		return nil, err
 	}
-	if !exists {
+
+	matches := []*Project{}
+	err = s.
+		Where(builder.And(builder.Eq{"identifier": strings.ToUpper(identifier)}, accessible)).
+		OrderBy("id").
+		Find(&matches)
+	if err != nil {
+		return nil, err
+	}
+	if len(matches) == 0 {
 		return nil, ErrProjectDoesNotExist{}
 	}
 
-	return
+	for _, project := range matches {
+		if project.OwnerID == a.GetID() {
+			return project, nil
+		}
+	}
+
+	return matches[0], nil
 }
 
 func getProjectSimple(s *xorm.Session, cond builder.Cond) (project *Project, exists bool, err error) {
@@ -646,7 +672,7 @@ func getAllProjectsForUser(s *xorm.Session, userID int64, opts *projectOptions) 
 		return nil, 0, nil
 	}
 
-	conds := []builder.Cond{access.cond("id")}
+	conds := []builder.Cond{access.cond("id", PermissionRead)}
 	if !opts.getArchived {
 		conds = append(conds, builder.Eq{"is_archived": false})
 	}
@@ -656,7 +682,8 @@ func getAllProjectsForUser(s *xorm.Session, userID int64, opts *projectOptions) 
 	where := builder.And(conds...)
 
 	limit, start := getLimitFromPageIndex(opts.page, opts.perPage)
-	query := s.Where(where).OrderBy("position")
+	// Positions tie across sibling groups; id keeps LIMIT/OFFSET pages disjoint.
+	query := s.Where(where).OrderBy("position, id")
 	if limit > 0 {
 		query = query.Limit(limit, start)
 	}
@@ -792,6 +819,11 @@ func addProjectDetails(s *xorm.Session, projects []*Project, a web.Auth) (err er
 		return
 	}
 
+	err = addIsSharedToProjects(s, projects, u)
+	if err != nil {
+		return
+	}
+
 	viewMap := make(map[int64][]*ProjectView)
 	for _, v := range views {
 		if _, has := viewMap[v.ProjectID]; !has {
@@ -849,6 +881,53 @@ func addProjectDetails(s *xorm.Session, projects []*Project, a web.Auth) (err er
 	}
 
 	return
+}
+
+// u is nil for link shares.
+func addIsSharedToProjects(s *xorm.Session, projects []*Project, u *user.User) error {
+	projectIDs := make([]int64, 0, len(projects))
+	for _, p := range projects {
+		// Pseudo projects have no share rows.
+		if p.ID <= 0 {
+			continue
+		}
+		// Someone else's project is only visible to the doer through a share.
+		if u != nil && p.OwnerID != u.ID {
+			p.IsShared = true
+			continue
+		}
+		projectIDs = append(projectIDs, p.ID)
+	}
+	if len(projectIDs) == 0 {
+		return nil
+	}
+
+	// The closure table has a depth-0 self row, so direct shares match too.
+	sharedIDs := []int64{}
+	err := s.Table(&ProjectAncestor{}).
+		Where(builder.And(
+			builder.In("project_id", projectIDs),
+			builder.Or(
+				builder.In("ancestor_id", builder.Select("project_id").From("users_projects")),
+				builder.In("ancestor_id", builder.Select("project_id").From("team_projects")),
+			),
+		)).
+		Cols("project_id").
+		Find(&sharedIDs)
+	if err != nil {
+		return err
+	}
+
+	shared := make(map[int64]bool, len(sharedIDs))
+	for _, id := range sharedIDs {
+		shared[id] = true
+	}
+	for _, p := range projects {
+		if shared[p.ID] {
+			p.IsShared = true
+		}
+	}
+	return nil
 }
 
 func addMaxPermissionToProjects(s *xorm.Session, projects []*Project, u *user.User) (err error) {
@@ -965,11 +1044,26 @@ func checkProjectBeforeUpdateOrDelete(s *xorm.Session, project *Project) (err er
 	// case-sensitive by default, MySQL is not).
 	project.Identifier = strings.ToUpper(project.Identifier)
 
-	// Check if the identifier is unique and not empty
-	if project.Identifier != "" {
+	return nil
+}
+
+// Uniqueness is scoped to what the given users can reach; later shares can still collide.
+func checkProjectIdentifierIsAvailable(s *xorm.Session, project *Project, userIDs ...int64) error {
+	if project.Identifier == "" {
+		return nil
+	}
+
+	for _, userID := range slices.Compact(userIDs) {
+		// Trashed projects keep theirs so a restore can't collide
+		access, err := getProjectAccessIncludingTrash(s, userID)
+		if err != nil {
+			return err
+		}
 		exists, err := s.
+			Unscoped().
 			Where("identifier = ?", project.Identifier).
 			And("id != ?", project.ID).
+			And(access.cond("id", PermissionRead)).
 			Exist(&Project{})
 		if err != nil {
 			return err
@@ -994,6 +1088,8 @@ func CreateProject(s *xorm.Session, project *Project, auth web.Auth, createBackl
 	}
 
 	project.ID = 0
+	project.BackgroundFileID = 0
+	project.BackgroundBlurHash = ""
 	if doer.IsBot() {
 		project.OwnerID = doer.BotOwnerID
 		owner, err := user.GetUserByID(s, doer.BotOwnerID)
@@ -1009,6 +1105,11 @@ func CreateProject(s *xorm.Session, project *Project, auth web.Auth, createBackl
 	err = checkProjectBeforeUpdateOrDelete(s, project)
 	if err != nil {
 		return
+	}
+
+	err = checkProjectIdentifierIsAvailable(s, project, doer.ID, project.OwnerID)
+	if err != nil {
+		return err
 	}
 
 	project.HexColor = utils.NormalizeHex(project.HexColor)
@@ -1119,7 +1220,7 @@ func isReparent(project, storedProject *Project) bool {
 	return project.ParentProjectID != nil && project.parentID() != storedProject.parentID()
 }
 
-// checkProjectParentBeforeUpdate gates reparenting and un-archiving. Both are
+// checkProjectHierarchyBeforeUpdate gates reparenting and archive changes. Both are
 // enforced here and not in CanUpdate: that short-circuits for instance admins
 // and is bypassed entirely by direct UpdateProject callers.
 //
@@ -1129,7 +1230,11 @@ func isReparent(project, storedProject *Project) bool {
 // grants Admin on the child, and detaching a child to the top level
 // severs an owner's inherited-permission chain. Both are reparent
 // operations that must require Admin on the moved project.
-func checkProjectParentBeforeUpdate(s *xorm.Session, project, storedProject *Project, auth web.Auth) (err error) {
+func checkProjectHierarchyBeforeUpdate(s *xorm.Session, project, storedProject *Project, auth web.Auth) (err error) {
+	if _, isShare := auth.(*LinkSharing); isShare && project.IsArchived != storedProject.IsArchived {
+		return ErrGenericForbidden{}
+	}
+
 	reparenting := isReparent(project, storedProject)
 	isUnarchive := storedProject.IsArchived && !project.IsArchived
 	if !reparenting && !isUnarchive {
@@ -1195,7 +1300,19 @@ func UpdateProject(s *xorm.Session, project *Project, auth web.Auth, updateProje
 		return err
 	}
 
-	err = checkProjectParentBeforeUpdate(s, project, storedProject, auth)
+	// Only on change: a collision caused by a later share must not block unrelated edits.
+	if project.Identifier != storedProject.Identifier {
+		userIDs := []int64{storedProject.OwnerID}
+		if _, isShare := auth.(*LinkSharing); !isShare {
+			userIDs = append(userIDs, auth.GetID())
+		}
+		err = checkProjectIdentifierIsAvailable(s, project, userIDs...)
+		if err != nil {
+			return err
+		}
+	}
+
+	err = checkProjectHierarchyBeforeUpdate(s, project, storedProject, auth)
 	if err != nil {
 		return err
 	}
@@ -1220,13 +1337,14 @@ func UpdateProject(s *xorm.Session, project *Project, auth web.Auth, updateProje
 		}
 	}
 
-	// We need to specify the cols we want to update here to be able to un-archive projects
 	colsToUpdate := []string{
 		"title",
-		"is_archived",
 		"identifier",
 		"hex_color",
 		"position",
+	}
+	if project.IsArchived != storedProject.IsArchived {
+		colsToUpdate = append(colsToUpdate, "is_archived")
 	}
 	// Only touch parent_project_id when it was actually sent, otherwise a
 	// partial update (nil) would silently detach the project to the top level.
@@ -1271,7 +1389,7 @@ func UpdateProject(s *xorm.Session, project *Project, auth web.Auth, updateProje
 	}
 
 	if parentChanged {
-		err = moveProjectAncestors(s, project.ID, project.parentID())
+		err = moveProjectWithAccessCleanup(s, auth, project)
 		if err != nil {
 			return err
 		}
@@ -1290,7 +1408,7 @@ func UpdateProject(s *xorm.Session, project *Project, auth web.Auth, updateProje
 	// Healing before the write would leave the project at its tiny position and every
 	// further move to the top would trigger another recalculation.
 	if l.Position < 0.1 {
-		err = recalculateProjectPositions(s, l.parentID())
+		err = recalculateProjectPositions(s, auth, l.parentID(), l.ID)
 		if err != nil {
 			return err
 		}
@@ -1306,7 +1424,8 @@ func UpdateProject(s *xorm.Session, project *Project, auth web.Auth, updateProje
 	return
 }
 
-func recalculateProjectPositions(s *xorm.Session, parentProjectID int64) (err error) {
+// Positions are global, so siblings the doer can only read keep theirs.
+func recalculateProjectPositions(s *xorm.Session, a web.Auth, parentProjectID, projectID int64) (err error) {
 
 	// Root projects may store their parent as NULL instead of 0 and would never be healed.
 	var parentCond builder.Cond = builder.Eq{"parent_project_id": parentProjectID}
@@ -1314,9 +1433,15 @@ func recalculateProjectPositions(s *xorm.Session, parentProjectID int64) (err er
 		parentCond = builder.Or(parentCond, builder.IsNull{"parent_project_id"})
 	}
 
+	writable, err := projectIDsWithPermissionCond(s, a, "id", PermissionWrite)
+	if err != nil {
+		return err
+	}
+
 	allProjects := []*Project{}
 	err = s.
-		Where(parentCond).
+		// Instance admins pass CanUpdate without any grant on the project.
+		Where(builder.And(parentCond, builder.Or(writable, builder.Eq{"id": projectID}))).
 		OrderBy("position asc, id asc").
 		Find(&allProjects)
 	if err != nil {
@@ -1430,7 +1555,7 @@ func (p *Project) isDefaultProject(s *xorm.Session) (is bool, err error) {
 
 // Delete implements the delete method of CRUDable
 // @Summary Deletes a project
-// @Description Delets a project
+// @Description Moves a project and all its sub-projects to the trash. They are deleted permanently after 30 days.
 // @tags project
 // @Produce json
 // @Security JWTKeyAuth
@@ -1447,140 +1572,21 @@ func (p *Project) Delete(s *xorm.Session, a web.Auth) (err error) {
 		return
 	}
 
-	isDefaultProject, err := p.isDefaultProject(s)
-	if err != nil {
-		return err
-	}
-	// Owners should be allowed to delete the default project
-	if isDefaultProject && fullProject.OwnerID != a.GetID() {
-		return &ErrCannotDeleteDefaultProject{ProjectID: p.ID}
-	}
-
-	// Lock first: the task loop below deletes task_positions rows before the views are dropped further down.
-	_, err = lockProjectViewsForPositionUpdate(s, p.ID)
-	if err != nil {
-		return err
-	}
-
-	// Hard-delete all tasks on that project, including soft-deleted ones —
-	// there is nothing to restore them into once the project is gone.
-	// Using the loop to make sure all related entities to all tasks are properly deleted as well.
-	tasks := []*Task{}
-	err = s.Unscoped().Where("project_id = ?", p.ID).Find(&tasks)
-	if err != nil {
-		return
-	}
-
-	for _, task := range tasks {
-		err = hardDeleteTask(s, task)
-		if err != nil {
-			return err
-		}
-	}
-
-	err = fullProject.DeleteBackgroundFileIfExists(s)
-	if err != nil {
-		return
-	}
-
-	_, err = s.Where("default_project_id = ?", p.ID).
-		Cols("default_project_id").
-		Update(&user.User{DefaultProjectID: 0})
-	if err != nil {
-		return
-	}
-
-	// Delete related project entities
-	views, err := getViewsForProject(s, p.ID)
-	if err != nil {
-		return
-	}
-	viewIDs := []int64{}
-	for _, v := range views {
-		viewIDs = append(viewIDs, v.ID)
-	}
-
-	_, err = s.In("project_view_id", viewIDs).Delete(&Bucket{})
-	if err != nil {
-		return
-	}
-
-	_, err = s.In("id", viewIDs).Delete(&ProjectView{})
-	if err != nil {
-		return
-	}
-
-	err = removeFromFavorite(s, p.ID, a, FavoriteKindProject)
-	if err != nil {
-		return
-	}
-
-	_, err = s.Where("project_id = ?", p.ID).Delete(&LinkSharing{})
-	if err != nil {
-		return
-	}
-
-	_, err = s.Where("project_id = ?", p.ID).Delete(&ProjectUser{})
-	if err != nil {
-		return
-	}
-
-	_, err = s.Where("project_id = ?", p.ID).Delete(&TeamProject{})
-	if err != nil {
-		return
-	}
-
-	err = deleteProjectAncestors(s, p.ID)
-	if err != nil {
-		return
-	}
-
-	_, err = s.Where("project_id = ?", p.ID).Delete(&TaskIndexAlias{})
-	if err != nil {
-		return
-	}
-
-	_, err = s.ID(p.ID).Delete(&ProjectTaskCounter{})
-	if err != nil {
-		return
-	}
-
-	// Delete the project
-	_, err = s.ID(p.ID).Delete(&Project{})
-	if err != nil {
-		return
-	}
-
-	events.DispatchOnCommit(s, &ProjectDeletedEvent{
-		Project: fullProject,
-		Doer:    doerFromAuth(s, a),
-	})
-
-	childProjects := []*Project{}
-	err = s.Where("parent_project_id = ?", fullProject.ID).Find(&childProjects)
-	if err != nil {
-		return
-	}
-
-	for _, child := range childProjects {
-		err = child.Delete(s, a)
-		if err != nil {
-			return
-		}
-	}
-
-	return
+	return trashProject(s, fullProject, a)
 }
 
-// DeleteBackgroundFileIfExists deletes the list's background file from the db and the filesystem,
-// if one exists
+// DeleteBackgroundFileIfExists drops the file row of the project background, if any.
 func (p *Project) DeleteBackgroundFileIfExists(s *xorm.Session) (err error) {
 	if p.BackgroundFileID == 0 {
 		return
 	}
 
+	if err = RemoveUnsplashPhoto(s, p.BackgroundFileID); err != nil {
+		return err
+	}
+
 	file := files.File{ID: p.BackgroundFileID}
-	err = file.Delete(s)
+	err = file.DeleteOnCommit(s)
 	if err != nil && files.IsErrFileDoesNotExist(err) {
 		return nil
 	}
@@ -1609,6 +1615,19 @@ func ClearProjectBackground(s *xorm.Session, projectID int64) (err error) {
 		Cols("background_file_id", "background_blur_hash").
 		Update(&Project{})
 	return
+}
+
+// RemoveBackground deletes the background file and clears the background fields.
+func (p *Project) RemoveBackground(s *xorm.Session) error {
+	if err := p.DeleteBackgroundFileIfExists(s); err != nil {
+		return err
+	}
+	if err := ClearProjectBackground(s, p.ID); err != nil {
+		return err
+	}
+	p.BackgroundFileID = 0
+	p.BackgroundBlurHash = ""
+	return nil
 }
 
 const archiveStateUpdateBatch = 500

@@ -2,7 +2,7 @@
 
 import { client } from './client.gen.js';
 import { type Client, type ClientMeta, formDataBodySerializer, type Options as Options2, type RequestResult, type TDataShape, urlSearchParamsBodySerializer } from './client/index.js';
-import type { AdminInviteLinksCreateData, AdminInviteLinksCreateErrors, AdminInviteLinksCreateResponses, AdminInviteLinksDeleteData, AdminInviteLinksDeleteErrors, AdminInviteLinksDeleteResponses, AdminInviteLinksListData, AdminInviteLinksListErrors, AdminInviteLinksListResponses, AdminOverviewData, AdminOverviewErrors, AdminOverviewResponses, AdminProjectsListData, AdminProjectsListErrors, AdminProjectsListResponses, AdminProjectsPatchOwnerData, AdminProjectsPatchOwnerErrors, AdminProjectsPatchOwnerResponses, AdminTeamsListData, AdminTeamsListErrors, AdminTeamsListResponses, AdminUsersCreateData, AdminUsersCreateErrors, AdminUsersCreateResponses, AdminUsersDeleteData, AdminUsersDeleteErrors, AdminUsersDeleteResponses, AdminUsersListData, AdminUsersListErrors, AdminUsersListResponses, AdminUsersPasswordResetEmailData, AdminUsersPasswordResetEmailErrors, AdminUsersPasswordResetEmailResponses, AdminUsersPatchAdminData, AdminUsersPatchAdminErrors, AdminUsersPatchAdminResponses, AdminUsersPatchStatusData, AdminUsersPatchStatusErrors, AdminUsersPatchStatusResponses, AdminUsersSetPasswordData, AdminUsersSetPasswordErrors, AdminUsersSetPasswordResponses, AuthConfirmEmailData, AuthConfirmEmailErrors, AuthConfirmEmailResponses, AuthLinkShareData, AuthLinkShareErrors, AuthLinkShareResponses, AuthLoginData, AuthLoginErrors, AuthLoginResponses, AuthLogoutData, AuthLogoutErrors, AuthLogoutResponses, AuthOpenidCallbackData, AuthOpenidCallbackErrors, AuthOpenidCallbackResponses, AuthPasswordResetData, AuthPasswordResetErrors, AuthPasswordResetResponses, AuthPasswordTokenData, AuthPasswordTokenErrors, AuthPasswordTokenResponses, AuthRefreshTokenData, AuthRefreshTokenErrors, AuthRefreshTokenResponses, AuthRegisterData, AuthRegisterErrors, AuthRegisterResponses, AvatarGetData, AvatarGetErrors, AvatarGetResponses, BackgroundsUnsplashImageData, BackgroundsUnsplashImageErrors, BackgroundsUnsplashImageResponses, BackgroundsUnsplashSearchData, BackgroundsUnsplashSearchErrors, BackgroundsUnsplashSearchResponses, BackgroundsUnsplashThumbData, BackgroundsUnsplashThumbErrors, BackgroundsUnsplashThumbResponses, BotsCreateData, BotsCreateErrors, BotsCreateResponses, BotsDeleteData, BotsDeleteErrors, BotsDeleteResponses, BotsListData, BotsListErrors, BotsListResponses, BotsReadData, BotsReadErrors, BotsReadResponses, BotsUpdateData, BotsUpdateErrors, BotsUpdateResponses, BucketsCreateData, BucketsCreateErrors, BucketsCreateResponses, BucketsDeleteData, BucketsDeleteErrors, BucketsDeleteResponses, BucketsListData, BucketsListErrors, BucketsListResponses, BucketsUpdateData, BucketsUpdateErrors, BucketsUpdateResponses, CaldavTokensCreateData, CaldavTokensCreateErrors, CaldavTokensCreateResponses, CaldavTokensDeleteData, CaldavTokensDeleteErrors, CaldavTokensDeleteResponses, CaldavTokensListData, CaldavTokensListErrors, CaldavTokensListResponses, FiltersCreateData, FiltersCreateErrors, FiltersCreateResponses, FiltersDeleteData, FiltersDeleteErrors, FiltersDeleteResponses, FiltersReadData, FiltersReadErrors, FiltersReadResponses, FiltersUpdateData, FiltersUpdateErrors, FiltersUpdateResponses, HealthData, HealthErrors, HealthResponses, InfoData, InfoErrors, InfoResponses, InviteLinksCheckData, InviteLinksCheckErrors, InviteLinksCheckResponses, LabelsCreateData, LabelsCreateErrors, LabelsCreateResponses, LabelsDeleteData, LabelsDeleteErrors, LabelsDeleteResponses, LabelsListData, LabelsListErrors, LabelsListResponses, LabelsReadData, LabelsReadErrors, LabelsReadResponses, LabelsUpdateData, LabelsUpdateErrors, LabelsUpdateResponses, McpInfoData, McpInfoErrors, McpInfoResponses, MigrationCsvDetectData, MigrationCsvDetectErrors, MigrationCsvDetectResponses, MigrationCsvMigrateData, MigrationCsvMigrateErrors, MigrationCsvMigrateResponses, MigrationCsvPreviewData, MigrationCsvPreviewErrors, MigrationCsvPreviewResponses, MigrationCsvStatusData, MigrationCsvStatusErrors, MigrationCsvStatusResponses, MigrationMicrosoftTodoAuthData, MigrationMicrosoftTodoAuthErrors, MigrationMicrosoftTodoAuthResponses, MigrationMicrosoftTodoMigrateData, MigrationMicrosoftTodoMigrateErrors, MigrationMicrosoftTodoMigrateResponses, MigrationMicrosoftTodoStatusData, MigrationMicrosoftTodoStatusErrors, MigrationMicrosoftTodoStatusResponses, MigrationPlankaMigrateData, MigrationPlankaMigrateErrors, MigrationPlankaMigrateResponses, MigrationPlankaStatusData, MigrationPlankaStatusErrors, MigrationPlankaStatusResponses, MigrationTicktickMigrateData, MigrationTicktickMigrateErrors, MigrationTicktickMigrateResponses, MigrationTicktickStatusData, MigrationTicktickStatusErrors, MigrationTicktickStatusResponses, MigrationTodoistAuthData, MigrationTodoistAuthErrors, MigrationTodoistAuthResponses, MigrationTodoistMigrateData, MigrationTodoistMigrateErrors, MigrationTodoistMigrateResponses, MigrationTodoistStatusData, MigrationTodoistStatusErrors, MigrationTodoistStatusResponses, MigrationTrelloAuthData, MigrationTrelloAuthErrors, MigrationTrelloAuthResponses, MigrationTrelloMigrateData, MigrationTrelloMigrateErrors, MigrationTrelloMigrateResponses, MigrationTrelloStatusData, MigrationTrelloStatusErrors, MigrationTrelloStatusResponses, MigrationVikunjaFileMigrateData, MigrationVikunjaFileMigrateErrors, MigrationVikunjaFileMigrateResponses, MigrationVikunjaFileStatusData, MigrationVikunjaFileStatusErrors, MigrationVikunjaFileStatusResponses, MigrationWekanMigrateData, MigrationWekanMigrateErrors, MigrationWekanMigrateResponses, MigrationWekanStatusData, MigrationWekanStatusErrors, MigrationWekanStatusResponses, NotificationsAtomFeedData, NotificationsAtomFeedErrors, NotificationsAtomFeedResponses, NotificationsDeleteAllData, NotificationsDeleteAllErrors, NotificationsDeleteAllResponses, NotificationsListData, NotificationsListErrors, NotificationsListResponses, NotificationsMarkAllReadData, NotificationsMarkAllReadErrors, NotificationsMarkAllReadResponses, NotificationsMarkReadData, NotificationsMarkReadErrors, NotificationsMarkReadResponses, OauthAuthorizeData, OauthAuthorizeErrors, OauthAuthorizeResponses, OauthTokenData, OauthTokenErrors, OauthTokenResponses, PatchBotsReadData, PatchBotsReadErrors, PatchBotsReadResponses, PatchFiltersReadData, PatchFiltersReadErrors, PatchFiltersReadResponses, PatchLabelsReadData, PatchLabelsReadErrors, PatchLabelsReadResponses, PatchProjectsReadData, PatchProjectsReadErrors, PatchProjectsReadResponses, PatchProjectViewsReadData, PatchProjectViewsReadErrors, PatchProjectViewsReadResponses, PatchTaskCommentsReadData, PatchTaskCommentsReadErrors, PatchTaskCommentsReadResponses, PatchTasksReadData, PatchTasksReadErrors, PatchTasksReadResponses, PatchTeamsReadData, PatchTeamsReadErrors, PatchTeamsReadResponses, PatchTimeEntriesReadData, PatchTimeEntriesReadErrors, PatchTimeEntriesReadResponses, PatchUserGetAvatarProviderData, PatchUserGetAvatarProviderErrors, PatchUserGetAvatarProviderResponses, PatchUserSettingsReadData, PatchUserSettingsReadErrors, PatchUserSettingsReadResponses, ProjectsBackgroundDeleteData, ProjectsBackgroundDeleteErrors, ProjectsBackgroundDeleteResponses, ProjectsBackgroundGetData, ProjectsBackgroundGetErrors, ProjectsBackgroundGetResponses, ProjectsBackgroundUnsplashSetData, ProjectsBackgroundUnsplashSetErrors, ProjectsBackgroundUnsplashSetResponses, ProjectsBackgroundUploadData, ProjectsBackgroundUploadErrors, ProjectsBackgroundUploadResponses, ProjectsCreateData, ProjectsCreateErrors, ProjectsCreateResponses, ProjectsDeleteData, ProjectsDeleteErrors, ProjectsDeleteResponses, ProjectsDuplicateData, ProjectsDuplicateErrors, ProjectsDuplicateResponses, ProjectsListData, ProjectsListErrors, ProjectsListResponses, ProjectsReadData, ProjectsReadErrors, ProjectsReadResponses, ProjectsUpdateData, ProjectsUpdateErrors, ProjectsUpdateResponses, ProjectsUsersSearchData, ProjectsUsersSearchErrors, ProjectsUsersSearchResponses, ProjectTasksListData, ProjectTasksListErrors, ProjectTasksListResponses, ProjectTeamsCreateData, ProjectTeamsCreateErrors, ProjectTeamsCreateResponses, ProjectTeamsDeleteData, ProjectTeamsDeleteErrors, ProjectTeamsDeleteResponses, ProjectTeamsListData, ProjectTeamsListErrors, ProjectTeamsListResponses, ProjectTeamsUpdateData, ProjectTeamsUpdateErrors, ProjectTeamsUpdateResponses, ProjectTimeEntriesListData, ProjectTimeEntriesListErrors, ProjectTimeEntriesListResponses, ProjectUsersCreateData, ProjectUsersCreateErrors, ProjectUsersCreateResponses, ProjectUsersDeleteData, ProjectUsersDeleteErrors, ProjectUsersDeleteResponses, ProjectUsersListData, ProjectUsersListErrors, ProjectUsersListResponses, ProjectUsersUpdateData, ProjectUsersUpdateErrors, ProjectUsersUpdateResponses, ProjectViewBucketsTasksListData, ProjectViewBucketsTasksListErrors, ProjectViewBucketsTasksListResponses, ProjectViewsCreateData, ProjectViewsCreateErrors, ProjectViewsCreateResponses, ProjectViewsDeleteData, ProjectViewsDeleteErrors, ProjectViewsDeleteResponses, ProjectViewsListData, ProjectViewsListErrors, ProjectViewsListResponses, ProjectViewsReadData, ProjectViewsReadErrors, ProjectViewsReadResponses, ProjectViewsUpdateData, ProjectViewsUpdateErrors, ProjectViewsUpdateResponses, ProjectViewTasksListData, ProjectViewTasksListErrors, ProjectViewTasksListResponses, ReactionsCreateData, ReactionsCreateErrors, ReactionsCreateResponses, ReactionsDeleteData, ReactionsDeleteErrors, ReactionsDeleteResponses, ReactionsListData, ReactionsListErrors, ReactionsListResponses, SessionsDeleteData, SessionsDeleteErrors, SessionsDeleteResponses, SessionsListData, SessionsListErrors, SessionsListResponses, SharesCreateData, SharesCreateErrors, SharesCreateResponses, SharesDeleteData, SharesDeleteErrors, SharesDeleteResponses, SharesListData, SharesListErrors, SharesListResponses, SharesReadData, SharesReadErrors, SharesReadResponses, SubscriptionsCreateData, SubscriptionsCreateErrors, SubscriptionsCreateResponses, SubscriptionsDeleteData, SubscriptionsDeleteErrors, SubscriptionsDeleteResponses, TaskAssigneesBulkData, TaskAssigneesBulkErrors, TaskAssigneesBulkResponses, TaskAssigneesCreateData, TaskAssigneesCreateErrors, TaskAssigneesCreateResponses, TaskAssigneesDeleteData, TaskAssigneesDeleteErrors, TaskAssigneesDeleteResponses, TaskAssigneesListData, TaskAssigneesListErrors, TaskAssigneesListResponses, TaskAttachmentsCreateLinkData, TaskAttachmentsCreateLinkErrors, TaskAttachmentsCreateLinkResponses, TaskAttachmentsDeleteData, TaskAttachmentsDeleteErrors, TaskAttachmentsDeleteResponses, TaskAttachmentsDownloadData, TaskAttachmentsDownloadErrors, TaskAttachmentsDownloadResponses, TaskAttachmentsListData, TaskAttachmentsListErrors, TaskAttachmentsListResponses, TaskAttachmentsPreviewData, TaskAttachmentsPreviewErrors, TaskAttachmentsPreviewResponses, TaskAttachmentsUploadData, TaskAttachmentsUploadErrors, TaskAttachmentsUploadResponses, TaskBucketUpdateData, TaskBucketUpdateErrors, TaskBucketUpdateResponses, TaskCommentsCreateData, TaskCommentsCreateErrors, TaskCommentsCreateResponses, TaskCommentsDeleteData, TaskCommentsDeleteErrors, TaskCommentsDeleteResponses, TaskCommentsListData, TaskCommentsListErrors, TaskCommentsListResponses, TaskCommentsReadData, TaskCommentsReadErrors, TaskCommentsReadResponses, TaskCommentsUpdateData, TaskCommentsUpdateErrors, TaskCommentsUpdateResponses, TaskLabelsBulkReplaceData, TaskLabelsBulkReplaceErrors, TaskLabelsBulkReplaceResponses, TaskLabelsCreateData, TaskLabelsCreateErrors, TaskLabelsCreateResponses, TaskLabelsDeleteData, TaskLabelsDeleteErrors, TaskLabelsDeleteResponses, TaskLabelsListData, TaskLabelsListErrors, TaskLabelsListResponses, TasksBulkCreateData, TasksBulkCreateErrors, TasksBulkCreateResponses, TasksBulkUpdateData, TasksBulkUpdateErrors, TasksBulkUpdateResponses, TasksCreateData, TasksCreateErrors, TasksCreateResponses, TasksDeleteData, TasksDeleteErrors, TasksDeleteResponses, TasksDuplicateData, TasksDuplicateErrors, TasksDuplicateResponses, TasksListData, TasksListErrors, TasksListResponses, TasksMarkReadData, TasksMarkReadErrors, TasksMarkReadResponses, TasksPositionUpdateData, TasksPositionUpdateErrors, TasksPositionUpdateResponses, TasksReadByIndexData, TasksReadByIndexErrors, TasksReadByIndexResponses, TasksReadData, TasksReadErrors, TasksReadResponses, TasksRelationsCreateData, TasksRelationsCreateErrors, TasksRelationsCreateResponses, TasksRelationsDeleteData, TasksRelationsDeleteErrors, TasksRelationsDeleteResponses, TasksUpdateData, TasksUpdateErrors, TasksUpdateResponses, TaskTimeEntriesListData, TaskTimeEntriesListErrors, TaskTimeEntriesListResponses, TeamsCreateData, TeamsCreateErrors, TeamsCreateResponses, TeamsDeleteData, TeamsDeleteErrors, TeamsDeleteResponses, TeamsListData, TeamsListErrors, TeamsListResponses, TeamsMembersAddData, TeamsMembersAddErrors, TeamsMembersAddResponses, TeamsMembersRemoveData, TeamsMembersRemoveErrors, TeamsMembersRemoveResponses, TeamsMembersToggleAdminData, TeamsMembersToggleAdminErrors, TeamsMembersToggleAdminResponses, TeamsReadData, TeamsReadErrors, TeamsReadResponses, TeamsUpdateData, TeamsUpdateErrors, TeamsUpdateResponses, TimeEntriesCreateData, TimeEntriesCreateErrors, TimeEntriesCreateResponses, TimeEntriesDeleteData, TimeEntriesDeleteErrors, TimeEntriesDeleteResponses, TimeEntriesListData, TimeEntriesListErrors, TimeEntriesListResponses, TimeEntriesReadData, TimeEntriesReadErrors, TimeEntriesReadResponses, TimeEntriesTimerStopData, TimeEntriesTimerStopErrors, TimeEntriesTimerStopResponses, TimeEntriesUpdateData, TimeEntriesUpdateErrors, TimeEntriesUpdateResponses, TokenCheckData, TokenCheckErrors, TokenCheckResponses, TokenRenewData, TokenRenewErrors, TokenRenewResponses, TokenRoutesData, TokenRoutesErrors, TokenRoutesResponses, TokensCreateData, TokensCreateErrors, TokensCreateResponses, TokensDeleteData, TokensDeleteErrors, TokensDeleteResponses, TokensListData, TokensListErrors, TokensListResponses, TokenTestData, TokenTestErrors, TokenTestResponses, TotpDisableData, TotpDisableErrors, TotpDisableResponses, TotpEnableData, TotpEnableErrors, TotpEnableResponses, TotpEnrollData, TotpEnrollErrors, TotpEnrollResponses, TotpGetData, TotpGetErrors, TotpGetResponses, TotpQrcodeData, TotpQrcodeErrors, TotpQrcodeResponses, UserAvatarUploadData, UserAvatarUploadErrors, UserAvatarUploadResponses, UserCancelEmailUpdateData, UserCancelEmailUpdateErrors, UserCancelEmailUpdateResponses, UserChangePasswordData, UserChangePasswordErrors, UserChangePasswordResponses, UserDeletionCancelData, UserDeletionCancelErrors, UserDeletionCancelResponses, UserDeletionConfirmData, UserDeletionConfirmErrors, UserDeletionConfirmResponses, UserDeletionRequestData, UserDeletionRequestErrors, UserDeletionRequestResponses, UserExportDownloadData, UserExportDownloadErrors, UserExportDownloadResponses, UserExportRequestData, UserExportRequestErrors, UserExportRequestResponses, UserExportStatusData, UserExportStatusErrors, UserExportStatusResponses, UserGetAvatarProviderData, UserGetAvatarProviderErrors, UserGetAvatarProviderResponses, UserResendEmailConfirmationData, UserResendEmailConfirmationErrors, UserResendEmailConfirmationResponses, UserSetAvatarProviderData, UserSetAvatarProviderErrors, UserSetAvatarProviderResponses, UserSettingsReadData, UserSettingsReadErrors, UserSettingsReadResponses, UserShowData, UserShowErrors, UserShowResponses, UsersSearchData, UsersSearchErrors, UsersSearchResponses, UserTimezonesData, UserTimezonesErrors, UserTimezonesResponses, UserUpdateEmailData, UserUpdateEmailErrors, UserUpdateEmailResponses, UserUpdateSettingsData, UserUpdateSettingsErrors, UserUpdateSettingsResponses, UserWebhooksCreateData, UserWebhooksCreateErrors, UserWebhooksCreateResponses, UserWebhooksDeleteData, UserWebhooksDeleteErrors, UserWebhooksDeleteResponses, UserWebhooksEventsData, UserWebhooksEventsErrors, UserWebhooksEventsResponses, UserWebhooksListData, UserWebhooksListErrors, UserWebhooksListResponses, UserWebhooksUpdateData, UserWebhooksUpdateErrors, UserWebhooksUpdateResponses, WebhooksCreateData, WebhooksCreateErrors, WebhooksCreateResponses, WebhooksDeleteData, WebhooksDeleteErrors, WebhooksDeleteResponses, WebhooksEventsListData, WebhooksEventsListErrors, WebhooksEventsListResponses, WebhooksListData, WebhooksListErrors, WebhooksListResponses, WebhooksUpdateData, WebhooksUpdateErrors, WebhooksUpdateResponses } from './types.gen.js';
+import type { AdminInviteLinksCreateData, AdminInviteLinksCreateErrors, AdminInviteLinksCreateResponses, AdminInviteLinksDeleteData, AdminInviteLinksDeleteErrors, AdminInviteLinksDeleteResponses, AdminInviteLinksListData, AdminInviteLinksListErrors, AdminInviteLinksListResponses, AdminOverviewData, AdminOverviewErrors, AdminOverviewResponses, AdminProjectsListData, AdminProjectsListErrors, AdminProjectsListResponses, AdminProjectsPatchOwnerData, AdminProjectsPatchOwnerErrors, AdminProjectsPatchOwnerResponses, AdminTeamsListData, AdminTeamsListErrors, AdminTeamsListResponses, AdminUsersCreateData, AdminUsersCreateErrors, AdminUsersCreateResponses, AdminUsersDeleteData, AdminUsersDeleteErrors, AdminUsersDeleteResponses, AdminUsersListData, AdminUsersListErrors, AdminUsersListResponses, AdminUsersPasswordResetEmailData, AdminUsersPasswordResetEmailErrors, AdminUsersPasswordResetEmailResponses, AdminUsersPatchAdminData, AdminUsersPatchAdminErrors, AdminUsersPatchAdminResponses, AdminUsersPatchStatusData, AdminUsersPatchStatusErrors, AdminUsersPatchStatusResponses, AdminUsersSetPasswordData, AdminUsersSetPasswordErrors, AdminUsersSetPasswordResponses, AdminUsersSettingsReadData, AdminUsersSettingsReadErrors, AdminUsersSettingsReadResponses, AdminUsersSettingsUpdateData, AdminUsersSettingsUpdateErrors, AdminUsersSettingsUpdateResponses, AuthConfirmEmailData, AuthConfirmEmailErrors, AuthConfirmEmailResponses, AuthLinkShareData, AuthLinkShareErrors, AuthLinkShareResponses, AuthLoginData, AuthLoginErrors, AuthLoginResponses, AuthLogoutData, AuthLogoutErrors, AuthLogoutResponses, AuthOpenidCallbackData, AuthOpenidCallbackErrors, AuthOpenidCallbackResponses, AuthPasswordResetData, AuthPasswordResetErrors, AuthPasswordResetResponses, AuthPasswordTokenData, AuthPasswordTokenErrors, AuthPasswordTokenResponses, AuthRefreshTokenData, AuthRefreshTokenErrors, AuthRefreshTokenResponses, AuthRegisterData, AuthRegisterErrors, AuthRegisterResponses, AvatarGetData, AvatarGetErrors, AvatarGetResponses, BackgroundsUnsplashImageData, BackgroundsUnsplashImageErrors, BackgroundsUnsplashImageResponses, BackgroundsUnsplashSearchData, BackgroundsUnsplashSearchErrors, BackgroundsUnsplashSearchResponses, BackgroundsUnsplashThumbData, BackgroundsUnsplashThumbErrors, BackgroundsUnsplashThumbResponses, BotsCreateData, BotsCreateErrors, BotsCreateResponses, BotsDeleteData, BotsDeleteErrors, BotsDeleteResponses, BotsListData, BotsListErrors, BotsListResponses, BotsReadData, BotsReadErrors, BotsReadResponses, BotsUpdateData, BotsUpdateErrors, BotsUpdateResponses, BucketsCreateData, BucketsCreateErrors, BucketsCreateResponses, BucketsDeleteData, BucketsDeleteErrors, BucketsDeleteResponses, BucketsListData, BucketsListErrors, BucketsListResponses, BucketsUpdateData, BucketsUpdateErrors, BucketsUpdateResponses, CaldavTokensCreateData, CaldavTokensCreateErrors, CaldavTokensCreateResponses, CaldavTokensDeleteData, CaldavTokensDeleteErrors, CaldavTokensDeleteResponses, CaldavTokensListData, CaldavTokensListErrors, CaldavTokensListResponses, FiltersCreateData, FiltersCreateErrors, FiltersCreateResponses, FiltersDeleteData, FiltersDeleteErrors, FiltersDeleteResponses, FiltersReadData, FiltersReadErrors, FiltersReadResponses, FiltersUpdateData, FiltersUpdateErrors, FiltersUpdateResponses, HealthData, HealthErrors, HealthResponses, InfoData, InfoErrors, InfoResponses, InviteLinksCheckData, InviteLinksCheckErrors, InviteLinksCheckResponses, LabelsCreateData, LabelsCreateErrors, LabelsCreateResponses, LabelsDeleteData, LabelsDeleteErrors, LabelsDeleteResponses, LabelsListData, LabelsListErrors, LabelsListResponses, LabelsReadData, LabelsReadErrors, LabelsReadResponses, LabelsUpdateData, LabelsUpdateErrors, LabelsUpdateResponses, McpInfoData, McpInfoErrors, McpInfoResponses, MigrationCsvDetectData, MigrationCsvDetectErrors, MigrationCsvDetectResponses, MigrationCsvMigrateData, MigrationCsvMigrateErrors, MigrationCsvMigrateResponses, MigrationCsvPreviewData, MigrationCsvPreviewErrors, MigrationCsvPreviewResponses, MigrationCsvStatusData, MigrationCsvStatusErrors, MigrationCsvStatusResponses, MigrationKaneoMigrateData, MigrationKaneoMigrateErrors, MigrationKaneoMigrateResponses, MigrationKaneoStatusData, MigrationKaneoStatusErrors, MigrationKaneoStatusResponses, MigrationMicrosoftTodoAuthData, MigrationMicrosoftTodoAuthErrors, MigrationMicrosoftTodoAuthResponses, MigrationMicrosoftTodoMigrateData, MigrationMicrosoftTodoMigrateErrors, MigrationMicrosoftTodoMigrateResponses, MigrationMicrosoftTodoStatusData, MigrationMicrosoftTodoStatusErrors, MigrationMicrosoftTodoStatusResponses, MigrationPlankaMigrateData, MigrationPlankaMigrateErrors, MigrationPlankaMigrateResponses, MigrationPlankaStatusData, MigrationPlankaStatusErrors, MigrationPlankaStatusResponses, MigrationTicktickMigrateData, MigrationTicktickMigrateErrors, MigrationTicktickMigrateResponses, MigrationTicktickStatusData, MigrationTicktickStatusErrors, MigrationTicktickStatusResponses, MigrationTodoistAuthData, MigrationTodoistAuthErrors, MigrationTodoistAuthResponses, MigrationTodoistMigrateData, MigrationTodoistMigrateErrors, MigrationTodoistMigrateResponses, MigrationTodoistStatusData, MigrationTodoistStatusErrors, MigrationTodoistStatusResponses, MigrationTrelloAuthData, MigrationTrelloAuthErrors, MigrationTrelloAuthResponses, MigrationTrelloMigrateData, MigrationTrelloMigrateErrors, MigrationTrelloMigrateResponses, MigrationTrelloStatusData, MigrationTrelloStatusErrors, MigrationTrelloStatusResponses, MigrationVikunjaFileMigrateData, MigrationVikunjaFileMigrateErrors, MigrationVikunjaFileMigrateResponses, MigrationVikunjaFileStatusData, MigrationVikunjaFileStatusErrors, MigrationVikunjaFileStatusResponses, MigrationWekanMigrateData, MigrationWekanMigrateErrors, MigrationWekanMigrateResponses, MigrationWekanStatusData, MigrationWekanStatusErrors, MigrationWekanStatusResponses, NotificationsAtomFeedData, NotificationsAtomFeedErrors, NotificationsAtomFeedResponses, NotificationsDeleteAllData, NotificationsDeleteAllErrors, NotificationsDeleteAllResponses, NotificationsListData, NotificationsListErrors, NotificationsListResponses, NotificationsMarkAllReadData, NotificationsMarkAllReadErrors, NotificationsMarkAllReadResponses, NotificationsMarkReadData, NotificationsMarkReadErrors, NotificationsMarkReadResponses, OauthAuthorizeData, OauthAuthorizeErrors, OauthAuthorizeResponses, OauthTokenData, OauthTokenErrors, OauthTokenResponses, PatchAdminUsersSettingsReadData, PatchAdminUsersSettingsReadErrors, PatchAdminUsersSettingsReadResponses, PatchBotsReadData, PatchBotsReadErrors, PatchBotsReadResponses, PatchFiltersReadData, PatchFiltersReadErrors, PatchFiltersReadResponses, PatchLabelsReadData, PatchLabelsReadErrors, PatchLabelsReadResponses, PatchProjectsReadData, PatchProjectsReadErrors, PatchProjectsReadResponses, PatchProjectViewsReadData, PatchProjectViewsReadErrors, PatchProjectViewsReadResponses, PatchTaskCommentsReadData, PatchTaskCommentsReadErrors, PatchTaskCommentsReadResponses, PatchTasksReadData, PatchTasksReadErrors, PatchTasksReadResponses, PatchTeamsReadData, PatchTeamsReadErrors, PatchTeamsReadResponses, PatchTimeEntriesReadData, PatchTimeEntriesReadErrors, PatchTimeEntriesReadResponses, PatchUserGetAvatarProviderData, PatchUserGetAvatarProviderErrors, PatchUserGetAvatarProviderResponses, PatchUserSettingsReadData, PatchUserSettingsReadErrors, PatchUserSettingsReadResponses, ProjectsBackgroundDeleteData, ProjectsBackgroundDeleteErrors, ProjectsBackgroundDeleteResponses, ProjectsBackgroundGetData, ProjectsBackgroundGetErrors, ProjectsBackgroundGetResponses, ProjectsBackgroundUnsplashSetData, ProjectsBackgroundUnsplashSetErrors, ProjectsBackgroundUnsplashSetResponses, ProjectsBackgroundUploadData, ProjectsBackgroundUploadErrors, ProjectsBackgroundUploadResponses, ProjectsCountData, ProjectsCountErrors, ProjectsCountResponses, ProjectsCreateData, ProjectsCreateErrors, ProjectsCreateResponses, ProjectsDeleteData, ProjectsDeleteErrors, ProjectsDeletePermanentlyData, ProjectsDeletePermanentlyErrors, ProjectsDeletePermanentlyResponses, ProjectsDeleteResponses, ProjectsDuplicateData, ProjectsDuplicateErrors, ProjectsDuplicateResponses, ProjectsListData, ProjectsListErrors, ProjectsListResponses, ProjectsReadData, ProjectsReadErrors, ProjectsReadResponses, ProjectsRestoreData, ProjectsRestoreErrors, ProjectsRestoreResponses, ProjectsTrashCountData, ProjectsTrashCountErrors, ProjectsTrashCountResponses, ProjectsTrashEmptyData, ProjectsTrashEmptyErrors, ProjectsTrashEmptyResponses, ProjectsTrashListData, ProjectsTrashListErrors, ProjectsTrashListResponses, ProjectsUpdateData, ProjectsUpdateErrors, ProjectsUpdateResponses, ProjectsUsersSearchData, ProjectsUsersSearchErrors, ProjectsUsersSearchResponses, ProjectTasksListData, ProjectTasksListErrors, ProjectTasksListResponses, ProjectTeamsCreateData, ProjectTeamsCreateErrors, ProjectTeamsCreateResponses, ProjectTeamsDeleteData, ProjectTeamsDeleteErrors, ProjectTeamsDeleteResponses, ProjectTeamsListData, ProjectTeamsListErrors, ProjectTeamsListResponses, ProjectTeamsUpdateData, ProjectTeamsUpdateErrors, ProjectTeamsUpdateResponses, ProjectTimeEntriesListData, ProjectTimeEntriesListErrors, ProjectTimeEntriesListResponses, ProjectUsersCreateData, ProjectUsersCreateErrors, ProjectUsersCreateResponses, ProjectUsersDeleteData, ProjectUsersDeleteErrors, ProjectUsersDeleteResponses, ProjectUsersListData, ProjectUsersListErrors, ProjectUsersListResponses, ProjectUsersUpdateData, ProjectUsersUpdateErrors, ProjectUsersUpdateResponses, ProjectViewBucketsTasksListData, ProjectViewBucketsTasksListErrors, ProjectViewBucketsTasksListResponses, ProjectViewsCreateData, ProjectViewsCreateErrors, ProjectViewsCreateResponses, ProjectViewsDeleteData, ProjectViewsDeleteErrors, ProjectViewsDeleteResponses, ProjectViewsListData, ProjectViewsListErrors, ProjectViewsListResponses, ProjectViewsReadData, ProjectViewsReadErrors, ProjectViewsReadResponses, ProjectViewsUpdateData, ProjectViewsUpdateErrors, ProjectViewsUpdateResponses, ProjectViewTasksListData, ProjectViewTasksListErrors, ProjectViewTasksListResponses, ReactionsCreateData, ReactionsCreateErrors, ReactionsCreateResponses, ReactionsDeleteData, ReactionsDeleteErrors, ReactionsDeleteResponses, ReactionsListData, ReactionsListErrors, ReactionsListResponses, SessionsDeleteData, SessionsDeleteErrors, SessionsDeleteResponses, SessionsListData, SessionsListErrors, SessionsListResponses, SharesCreateData, SharesCreateErrors, SharesCreateResponses, SharesDeleteData, SharesDeleteErrors, SharesDeleteResponses, SharesListData, SharesListErrors, SharesListResponses, SharesReadData, SharesReadErrors, SharesReadResponses, SubscriptionsCreateData, SubscriptionsCreateErrors, SubscriptionsCreateResponses, SubscriptionsDeleteData, SubscriptionsDeleteErrors, SubscriptionsDeleteResponses, TaskAssigneesBulkData, TaskAssigneesBulkErrors, TaskAssigneesBulkResponses, TaskAssigneesCreateData, TaskAssigneesCreateErrors, TaskAssigneesCreateResponses, TaskAssigneesDeleteData, TaskAssigneesDeleteErrors, TaskAssigneesDeleteResponses, TaskAssigneesListData, TaskAssigneesListErrors, TaskAssigneesListResponses, TaskAttachmentsCreateLinkData, TaskAttachmentsCreateLinkErrors, TaskAttachmentsCreateLinkResponses, TaskAttachmentsDeleteData, TaskAttachmentsDeleteErrors, TaskAttachmentsDeleteResponses, TaskAttachmentsDownloadData, TaskAttachmentsDownloadErrors, TaskAttachmentsDownloadResponses, TaskAttachmentsListData, TaskAttachmentsListErrors, TaskAttachmentsListResponses, TaskAttachmentsPreviewData, TaskAttachmentsPreviewErrors, TaskAttachmentsPreviewResponses, TaskAttachmentsUploadData, TaskAttachmentsUploadErrors, TaskAttachmentsUploadResponses, TaskBucketUpdateData, TaskBucketUpdateErrors, TaskBucketUpdateResponses, TaskCommentsCreateData, TaskCommentsCreateErrors, TaskCommentsCreateResponses, TaskCommentsDeleteData, TaskCommentsDeleteErrors, TaskCommentsDeleteResponses, TaskCommentsListData, TaskCommentsListErrors, TaskCommentsListResponses, TaskCommentsReadData, TaskCommentsReadErrors, TaskCommentsReadResponses, TaskCommentsUpdateData, TaskCommentsUpdateErrors, TaskCommentsUpdateResponses, TaskLabelsBulkReplaceData, TaskLabelsBulkReplaceErrors, TaskLabelsBulkReplaceResponses, TaskLabelsCreateData, TaskLabelsCreateErrors, TaskLabelsCreateResponses, TaskLabelsDeleteData, TaskLabelsDeleteErrors, TaskLabelsDeleteResponses, TaskLabelsListData, TaskLabelsListErrors, TaskLabelsListResponses, TaskReferencesDeleteData, TaskReferencesDeleteErrors, TaskReferencesDeleteResponses, TaskReferencesListData, TaskReferencesListErrors, TaskReferencesListResponses, TaskReferencesReadData, TaskReferencesReadErrors, TaskReferencesReadResponses, TaskReferencesUpsertData, TaskReferencesUpsertErrors, TaskReferencesUpsertResponses, TasksBulkCreateData, TasksBulkCreateErrors, TasksBulkCreateResponses, TasksBulkUpdateData, TasksBulkUpdateErrors, TasksBulkUpdateResponses, TasksCreateData, TasksCreateErrors, TasksCreateResponses, TasksDeleteData, TasksDeleteErrors, TasksDeletePermanentlyData, TasksDeletePermanentlyErrors, TasksDeletePermanentlyResponses, TasksDeleteResponses, TasksDuplicateData, TasksDuplicateErrors, TasksDuplicateResponses, TasksListData, TasksListErrors, TasksListResponses, TasksMarkReadData, TasksMarkReadErrors, TasksMarkReadResponses, TasksPositionUpdateData, TasksPositionUpdateErrors, TasksPositionUpdateResponses, TasksReadByIndexData, TasksReadByIndexErrors, TasksReadByIndexResponses, TasksReadData, TasksReadErrors, TasksReadResponses, TasksRelationsCreateData, TasksRelationsCreateErrors, TasksRelationsCreateResponses, TasksRelationsDeleteData, TasksRelationsDeleteErrors, TasksRelationsDeleteResponses, TasksRestoreData, TasksRestoreErrors, TasksRestoreResponses, TasksTrashCountData, TasksTrashCountErrors, TasksTrashCountResponses, TasksTrashEmptyData, TasksTrashEmptyErrors, TasksTrashEmptyResponses, TasksTrashListData, TasksTrashListErrors, TasksTrashListResponses, TasksUpdateData, TasksUpdateErrors, TasksUpdateResponses, TaskTimeEntriesListData, TaskTimeEntriesListErrors, TaskTimeEntriesListResponses, TeamsCreateData, TeamsCreateErrors, TeamsCreateResponses, TeamsDeleteData, TeamsDeleteErrors, TeamsDeleteResponses, TeamsListData, TeamsListErrors, TeamsListResponses, TeamsMembersAddData, TeamsMembersAddErrors, TeamsMembersAddResponses, TeamsMembersRemoveData, TeamsMembersRemoveErrors, TeamsMembersRemoveResponses, TeamsMembersToggleAdminData, TeamsMembersToggleAdminErrors, TeamsMembersToggleAdminResponses, TeamsReadData, TeamsReadErrors, TeamsReadResponses, TeamsUpdateData, TeamsUpdateErrors, TeamsUpdateResponses, TimeEntriesCreateData, TimeEntriesCreateErrors, TimeEntriesCreateResponses, TimeEntriesDeleteData, TimeEntriesDeleteErrors, TimeEntriesDeleteResponses, TimeEntriesListData, TimeEntriesListErrors, TimeEntriesListResponses, TimeEntriesReadData, TimeEntriesReadErrors, TimeEntriesReadResponses, TimeEntriesTimerStopData, TimeEntriesTimerStopErrors, TimeEntriesTimerStopResponses, TimeEntriesUpdateData, TimeEntriesUpdateErrors, TimeEntriesUpdateResponses, TokenCheckData, TokenCheckErrors, TokenCheckResponses, TokenRenewData, TokenRenewErrors, TokenRenewResponses, TokenRoutesData, TokenRoutesErrors, TokenRoutesResponses, TokensCreateData, TokensCreateErrors, TokensCreateResponses, TokensDeleteData, TokensDeleteErrors, TokensDeleteResponses, TokensListData, TokensListErrors, TokensListResponses, TokensRotateData, TokensRotateErrors, TokensRotateResponses, TokenTestData, TokenTestErrors, TokenTestResponses, TotpDisableData, TotpDisableErrors, TotpDisableResponses, TotpEnableData, TotpEnableErrors, TotpEnableResponses, TotpEnrollData, TotpEnrollErrors, TotpEnrollResponses, TotpGetData, TotpGetErrors, TotpGetResponses, TotpQrcodeData, TotpQrcodeErrors, TotpQrcodeResponses, UserAvatarUploadData, UserAvatarUploadErrors, UserAvatarUploadResponses, UserCancelEmailUpdateData, UserCancelEmailUpdateErrors, UserCancelEmailUpdateResponses, UserChangePasswordData, UserChangePasswordErrors, UserChangePasswordResponses, UserDeletionCancelData, UserDeletionCancelErrors, UserDeletionCancelResponses, UserDeletionConfirmData, UserDeletionConfirmErrors, UserDeletionConfirmResponses, UserDeletionRequestData, UserDeletionRequestErrors, UserDeletionRequestResponses, UserExportDownloadData, UserExportDownloadErrors, UserExportDownloadResponses, UserExportRequestData, UserExportRequestErrors, UserExportRequestResponses, UserExportStatusData, UserExportStatusErrors, UserExportStatusResponses, UserGetAvatarProviderData, UserGetAvatarProviderErrors, UserGetAvatarProviderResponses, UserIdentitiesLinkData, UserIdentitiesLinkErrors, UserIdentitiesLinkResponses, UserIdentitiesListData, UserIdentitiesListErrors, UserIdentitiesListResponses, UserIdentitiesPreviewData, UserIdentitiesPreviewErrors, UserIdentitiesPreviewResponses, UserIdentitiesUnlinkData, UserIdentitiesUnlinkErrors, UserIdentitiesUnlinkResponses, UserResendEmailConfirmationData, UserResendEmailConfirmationErrors, UserResendEmailConfirmationResponses, UserSetAvatarProviderData, UserSetAvatarProviderErrors, UserSetAvatarProviderResponses, UserSettingsReadData, UserSettingsReadErrors, UserSettingsReadResponses, UserShowData, UserShowErrors, UserShowResponses, UsersSearchData, UsersSearchErrors, UsersSearchResponses, UserTimezonesData, UserTimezonesErrors, UserTimezonesResponses, UserUpdateEmailData, UserUpdateEmailErrors, UserUpdateEmailResponses, UserUpdateSettingsData, UserUpdateSettingsErrors, UserUpdateSettingsResponses, UserWebhooksCreateData, UserWebhooksCreateErrors, UserWebhooksCreateResponses, UserWebhooksDeleteData, UserWebhooksDeleteErrors, UserWebhooksDeleteResponses, UserWebhooksEnableData, UserWebhooksEnableErrors, UserWebhooksEnableResponses, UserWebhooksEventsData, UserWebhooksEventsErrors, UserWebhooksEventsResponses, UserWebhooksListData, UserWebhooksListErrors, UserWebhooksListResponses, UserWebhooksUpdateData, UserWebhooksUpdateErrors, UserWebhooksUpdateResponses, WebhooksCreateData, WebhooksCreateErrors, WebhooksCreateResponses, WebhooksDeleteData, WebhooksDeleteErrors, WebhooksDeleteResponses, WebhooksEnableData, WebhooksEnableErrors, WebhooksEnableResponses, WebhooksEventsListData, WebhooksEventsListErrors, WebhooksEventsListResponses, WebhooksListData, WebhooksListErrors, WebhooksListResponses, WebhooksUpdateData, WebhooksUpdateErrors, WebhooksUpdateResponses } from './types.gen.js';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -286,6 +286,71 @@ export const adminUsersPasswordResetEmail = <ThrowOnError extends boolean = true
 });
 
 /**
+ * Get a user's general settings (admin)
+ *
+ * Returns the same settings the user edits on PUT /user/settings/general, plus the user they belong to.
+ */
+export const adminUsersSettingsRead = <ThrowOnError extends boolean = true>(options: Options<AdminUsersSettingsReadData, ThrowOnError>): RequestResult<AdminUsersSettingsReadResponses, AdminUsersSettingsReadErrors, ThrowOnError> => (options.client ?? client).get<AdminUsersSettingsReadResponses, AdminUsersSettingsReadErrors, ThrowOnError>({
+    security: [{
+            key: 'JWTKeyAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }, {
+            key: 'APITokenAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
+    url: '/admin/users/{id}/settings/general',
+    ...options
+});
+
+/**
+ * Update a user's general settings (admin) (partial)
+ *
+ * Partial update operation supporting both JSON Merge Patch & JSON Patch updates.
+ */
+export const patchAdminUsersSettingsRead = <ThrowOnError extends boolean = true>(options: Options<PatchAdminUsersSettingsReadData, ThrowOnError>): RequestResult<PatchAdminUsersSettingsReadResponses, PatchAdminUsersSettingsReadErrors, ThrowOnError> => (options.client ?? client).patch<PatchAdminUsersSettingsReadResponses, PatchAdminUsersSettingsReadErrors, ThrowOnError>({
+    security: [{
+            key: 'JWTKeyAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }, {
+            key: 'APITokenAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
+    url: '/admin/users/{id}/settings/general',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json-patch+json',
+        ...options.headers
+    }
+});
+
+/**
+ * Update a user's general settings (admin)
+ *
+ * Replaces a user's general settings with the same rules as the self-service endpoint; the default project must be one the target user can write to. Use PATCH to change only some of them; it merges into frontend_settings key by key.
+ */
+export const adminUsersSettingsUpdate = <ThrowOnError extends boolean = true>(options: Options<AdminUsersSettingsUpdateData, ThrowOnError>): RequestResult<AdminUsersSettingsUpdateResponses, AdminUsersSettingsUpdateErrors, ThrowOnError> => (options.client ?? client).put<AdminUsersSettingsUpdateResponses, AdminUsersSettingsUpdateErrors, ThrowOnError>({
+    security: [{
+            key: 'JWTKeyAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }, {
+            key: 'APITokenAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
+    url: '/admin/users/{id}/settings/general',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
  * Set a user's status (admin)
  *
  * Changes a user's account status without requiring them to log in. The body field is a pointer: omitting status leaves it unchanged. Moving the last remaining admin out of Active is refused with 400.
@@ -508,7 +573,7 @@ export const filtersUpdate = <ThrowOnError extends boolean = true>(options: Opti
 /**
  * Healthcheck
  *
- * Reports whether the service and its dependencies (database, Redis if enabled) are reachable. Returns 200 with status "OK" when healthy, 500 otherwise. When OpenID Connect providers are configured, each provider's availability is reported too; an unavailable provider (typically because it was unreachable while Vikunja started) degrades the status but never fails the check, since initialization is retried automatically (with exponential backoff, after at most 15 minutes) and a restart would not help. Public — no authentication required.
+ * Reports whether the service and its dependencies (database, Redis if enabled) are reachable. Returns 200 with status "OK" when healthy, 500 otherwise. When OpenID Connect providers are configured, each provider's availability is reported too; an unavailable provider (typically because it was unreachable while Vikunja started) degrades the status but never fails the check, since initialization is retried automatically (with exponential backoff, after at most 15 minutes) and a restart would not help. Public unless `health.username` and `health.password` are configured, in which case it requires HTTP Basic auth with those credentials.
  */
 export const health = <ThrowOnError extends boolean = true>(options?: Options<HealthData, ThrowOnError>): RequestResult<HealthResponses, HealthErrors, ThrowOnError> => (options?.client ?? client).get<HealthResponses, HealthErrors, ThrowOnError>({ url: '/health', ...options });
 
@@ -799,6 +864,48 @@ export const migrationCsvStatus = <ThrowOnError extends boolean = true>(options?
             type: 'http'
         }],
     url: '/migration/csv/status',
+    ...options
+});
+
+/**
+ * Migrate from kaneo
+ *
+ * Starts a migration of the authenticated user's data from the given instance into Vikunja. The credentials are verified synchronously and rejected with 400 if the instance refuses them; the migration itself runs asynchronously. Refuses with 412 if a migration for this service is already running.
+ */
+export const migrationKaneoMigrate = <ThrowOnError extends boolean = true>(options: Options<MigrationKaneoMigrateData, ThrowOnError>): RequestResult<MigrationKaneoMigrateResponses, MigrationKaneoMigrateErrors, ThrowOnError> => (options.client ?? client).post<MigrationKaneoMigrateResponses, MigrationKaneoMigrateErrors, ThrowOnError>({
+    security: [{
+            key: 'JWTKeyAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }, {
+            key: 'APITokenAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
+    url: '/migration/kaneo/migrate',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Get the migration status for kaneo
+ *
+ * Returns the migration status of the authenticated user for this service, i.e. whether and when they last migrated. Used to prevent starting a second migration while one is running.
+ */
+export const migrationKaneoStatus = <ThrowOnError extends boolean = true>(options?: Options<MigrationKaneoStatusData, ThrowOnError>): RequestResult<MigrationKaneoStatusResponses, MigrationKaneoStatusErrors, ThrowOnError> => (options?.client ?? client).get<MigrationKaneoStatusResponses, MigrationKaneoStatusErrors, ThrowOnError>({
+    security: [{
+            key: 'JWTKeyAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }, {
+            key: 'APITokenAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
+    url: '/migration/kaneo/status',
     ...options
 });
 
@@ -1328,9 +1435,66 @@ export const projectsCreate = <ThrowOnError extends boolean = true>(options: Opt
 });
 
 /**
+ * Empty the project trash
+ *
+ * Permanently deletes every project GET /projects/deleted would return, with their sub-projects. Projects other users moved to the trash are included unless include_others is false.
+ */
+export const projectsTrashEmpty = <ThrowOnError extends boolean = true>(options?: Options<ProjectsTrashEmptyData, ThrowOnError>): RequestResult<ProjectsTrashEmptyResponses, ProjectsTrashEmptyErrors, ThrowOnError> => (options?.client ?? client).delete<ProjectsTrashEmptyResponses, ProjectsTrashEmptyErrors, ThrowOnError>({
+    security: [{
+            key: 'JWTKeyAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }, {
+            key: 'APITokenAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
+    url: '/projects/deleted',
+    ...options
+});
+
+/**
+ * List trashed projects
+ *
+ * Returns trashed projects the user is admin of, newest deletion first. A trashed sub-project is folded into its trashed ancestor and counted in trashed_sub_projects. Each project is purged 30 days after its own deleted_at. q is ignored. Not available to link shares.
+ */
+export const projectsTrashList = <ThrowOnError extends boolean = true>(options?: Options<ProjectsTrashListData, ThrowOnError>): RequestResult<ProjectsTrashListResponses, ProjectsTrashListErrors, ThrowOnError> => (options?.client ?? client).get<ProjectsTrashListResponses, ProjectsTrashListErrors, ThrowOnError>({
+    security: [{
+            key: 'JWTKeyAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }, {
+            key: 'APITokenAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
+    url: '/projects/deleted',
+    ...options
+});
+
+/**
+ * Count what emptying the project trash deletes
+ *
+ * Counts the projects DELETE /projects/deleted would purge, and how many of them other users moved to the trash. Sub-projects are not counted separately; they go with the listed project.
+ */
+export const projectsTrashCount = <ThrowOnError extends boolean = true>(options?: Options<ProjectsTrashCountData, ThrowOnError>): RequestResult<ProjectsTrashCountResponses, ProjectsTrashCountErrors, ThrowOnError> => (options?.client ?? client).get<ProjectsTrashCountResponses, ProjectsTrashCountErrors, ThrowOnError>({
+    security: [{
+            key: 'JWTKeyAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }, {
+            key: 'APITokenAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
+    url: '/projects/deleted/count',
+    ...options
+});
+
+/**
  * Delete a project
  *
- * Deletes a project together with its tasks, views, buckets and child projects. Only project admins may delete it.
+ * Moves a project and all its sub-projects to the trash. Only project admins may delete it. It can be restored for 30 days before it is deleted permanently with its tasks, views and buckets.
  */
 export const projectsDelete = <ThrowOnError extends boolean = true>(options: Options<ProjectsDeleteData, ThrowOnError>): RequestResult<ProjectsDeleteResponses, ProjectsDeleteErrors, ThrowOnError> => (options.client ?? client).delete<ProjectsDeleteResponses, ProjectsDeleteErrors, ThrowOnError>({
     security: [{
@@ -1391,7 +1555,7 @@ export const patchProjectsRead = <ThrowOnError extends boolean = true>(options: 
 /**
  * Update a project
  *
- * Replaces a project's fields. Requires write access (admin to reparent or delete). Use PATCH for a partial update.
+ * Replaces a project's fields. Requires write access (admin to reparent or delete). Use PATCH for a partial update. Moving the project removes the task assignments and subscriptions of users who lose access through the move; delete_webhooks and revoke_link_shares decide what happens to their webhooks and link shares. Set ask_before_access_loss to return affected counts for confirmation before applying the move.
  */
 export const projectsUpdate = <ThrowOnError extends boolean = true>(options: Options<ProjectsUpdateData, ThrowOnError>): RequestResult<ProjectsUpdateResponses, ProjectsUpdateErrors, ThrowOnError> => (options.client ?? client).put<ProjectsUpdateResponses, ProjectsUpdateErrors, ThrowOnError>({
     security: [{
@@ -1409,6 +1573,63 @@ export const projectsUpdate = <ThrowOnError extends boolean = true>(options: Opt
         'Content-Type': 'application/json',
         ...options.headers
     }
+});
+
+/**
+ * Count a project's contents
+ *
+ * Counts the live sub-projects, tasks and time entries of a project and everything below it, e.g. to tell what deleting it moves to the trash. Requires admin access.
+ */
+export const projectsCount = <ThrowOnError extends boolean = true>(options: Options<ProjectsCountData, ThrowOnError>): RequestResult<ProjectsCountResponses, ProjectsCountErrors, ThrowOnError> => (options.client ?? client).get<ProjectsCountResponses, ProjectsCountErrors, ThrowOnError>({
+    security: [{
+            key: 'JWTKeyAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }, {
+            key: 'APITokenAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
+    url: '/projects/{id}/count',
+    ...options
+});
+
+/**
+ * Permanently delete a trashed project
+ *
+ * Purges a project that is already in the trash, with all its sub-projects and tasks. Time entries survive without a project, visible only to their authors. Requires admin access.
+ */
+export const projectsDeletePermanently = <ThrowOnError extends boolean = true>(options: Options<ProjectsDeletePermanentlyData, ThrowOnError>): RequestResult<ProjectsDeletePermanentlyResponses, ProjectsDeletePermanentlyErrors, ThrowOnError> => (options.client ?? client).delete<ProjectsDeletePermanentlyResponses, ProjectsDeletePermanentlyErrors, ThrowOnError>({
+    security: [{
+            key: 'JWTKeyAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }, {
+            key: 'APITokenAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
+    url: '/projects/{id}/permanent',
+    ...options
+});
+
+/**
+ * Restore a project from the trash
+ *
+ * Restores the project with all its trashed sub-projects, whenever they were deleted. Tasks trashed on their own stay in the trash. Requires admin access; refused while the parent project is in the trash or archived.
+ */
+export const projectsRestore = <ThrowOnError extends boolean = true>(options: Options<ProjectsRestoreData, ThrowOnError>): RequestResult<ProjectsRestoreResponses, ProjectsRestoreErrors, ThrowOnError> => (options.client ?? client).post<ProjectsRestoreResponses, ProjectsRestoreErrors, ThrowOnError>({
+    security: [{
+            key: 'JWTKeyAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }, {
+            key: 'APITokenAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
+    url: '/projects/{id}/restore',
+    ...options
 });
 
 /**
@@ -1517,7 +1738,7 @@ export const projectsBackgroundUnsplashSet = <ThrowOnError extends boolean = tru
 /**
  * Upload a project background
  *
- * Uploads an image via multipart/form-data under the "background" field and sets it as the project's background. Requires write access to the project. The image is resized server-side and stored as JPEG; it replaces any previous background (idempotent replace, hence PUT). Returns the updated project. A file that is not a decodable image of a supported format fails with 400, an image over the pixel limit fails with 400 and code 4032, and the request fails with 503 and code 4037 when the server is too busy decoding other images.
+ * Uploads an image via multipart/form-data under the "background" field and sets it as the project's background. Requires write access to the project. The image is resized server-side and stored as JPEG; it replaces any previous background (idempotent replace, hence PUT). Returns the updated project. A file that is not a decodable image of a supported format fails with 400, an image over the pixel or side length limit fails with 400 and code 4032, and the request fails with 503 and code 4037 when the server is too busy decoding other images.
  */
 export const projectsBackgroundUpload = <ThrowOnError extends boolean = true>(options: Options<ProjectsBackgroundUploadData, ThrowOnError>): RequestResult<ProjectsBackgroundUploadResponses, ProjectsBackgroundUploadErrors, ThrowOnError> => (options.client ?? client).put<ProjectsBackgroundUploadResponses, ProjectsBackgroundUploadErrors, ThrowOnError>({
     ...formDataBodySerializer,
@@ -1747,7 +1968,7 @@ export const projectTeamsCreate = <ThrowOnError extends boolean = true>(options:
 /**
  * Remove a team from a project
  *
- * Revokes a team's access to the project. Only project admins may remove a share.
+ * Revokes a team's access to the project. Only project admins may remove a share. Users who lose access to a project or its child projects lose their task assignments and subscriptions there; delete_webhooks and revoke_link_shares decide what happens to their webhooks and link shares.
  */
 export const projectTeamsDelete = <ThrowOnError extends boolean = true>(options: Options<ProjectTeamsDeleteData, ThrowOnError>): RequestResult<ProjectTeamsDeleteResponses, ProjectTeamsDeleteErrors, ThrowOnError> => (options.client ?? client).delete<ProjectTeamsDeleteResponses, ProjectTeamsDeleteErrors, ThrowOnError>({
     security: [{
@@ -1850,7 +2071,7 @@ export const projectsUsersSearch = <ThrowOnError extends boolean = true>(options
 /**
  * Remove a user's access to a project
  *
- * Revokes a user's direct access to the project, identified by username in the path. Only project admins may do this.
+ * Revokes a user's direct access to the project, identified by username in the path. Only project admins may do this. Users who lose access to a project or its child projects lose their task assignments and subscriptions there; delete_webhooks and revoke_link_shares decide what happens to their webhooks and link shares.
  */
 export const projectUsersDelete = <ThrowOnError extends boolean = true>(options: Options<ProjectUsersDeleteData, ThrowOnError>): RequestResult<ProjectUsersDeleteResponses, ProjectUsersDeleteErrors, ThrowOnError> => (options.client ?? client).delete<ProjectUsersDeleteResponses, ProjectUsersDeleteErrors, ThrowOnError>({
     security: [{
@@ -2245,6 +2466,25 @@ export const webhooksUpdate = <ThrowOnError extends boolean = true>(options: Opt
 });
 
 /**
+ * Enable a webhook target
+ *
+ * Lets a disabled webhook target deliver events again and makes the caller its owner, so the caller's project access controls delivery from now on. The destination and credentials stay unchanged. Enabling an enabled webhook changes nothing. The webhook must belong to the project in the path, and write access to that project is required.
+ */
+export const webhooksEnable = <ThrowOnError extends boolean = true>(options: Options<WebhooksEnableData, ThrowOnError>): RequestResult<WebhooksEnableResponses, WebhooksEnableErrors, ThrowOnError> => (options.client ?? client).post<WebhooksEnableResponses, WebhooksEnableErrors, ThrowOnError>({
+    security: [{
+            key: 'JWTKeyAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }, {
+            key: 'APITokenAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
+    url: '/projects/{project}/webhooks/{webhook}/enable',
+    ...options
+});
+
+/**
  * Register
  *
  * Creates a local account. An invite_token allows signup when public registration is disabled and joins the invited teams atomically.
@@ -2351,7 +2591,7 @@ export const tasksList = <ThrowOnError extends boolean = true>(options?: Options
 /**
  * Bulk update tasks
  *
- * Applies the fields named in `fields` from `values` to every task in `task_ids`. The user needs write access to every project the involved tasks belong to; if write is missing on even one, the whole request is rejected and nothing is changed. Returns the updated tasks.
+ * Applies the fields named in `fields` from `values` to many tasks, picked by either `task_ids` or `selector` (exactly one; both is rejected). Send `label_changes` to add or remove labels with or without field edits. A `selector` names a project and one of its views plus the same `filter`, `s`, `filter_include_nulls`, `include_subprojects` and `filter_timezone` the task list of that view takes, and selects every matching task across all pages, including subtasks, at the moment the request runs. The selector's project needs read access, and the view's own filter applies. A selection matching no task is rejected. The user needs write access to every project the selected tasks belong to and to the target project of a move; if write is missing on even one, the whole request is rejected and nothing is changed. Naming `bucket_id` together with `project_id` makes moved tasks land in that bucket of a kanban view with manual buckets in the target project, at its top; a bucket of another project or missing is rejected as not found, one outside a manual kanban view as a bad request, and a bucket whose limit the move would exceed fails the whole request. Returns the updated tasks.
  */
 export const tasksBulkUpdate = <ThrowOnError extends boolean = true>(options: Options<TasksBulkUpdateData, ThrowOnError>): RequestResult<TasksBulkUpdateResponses, TasksBulkUpdateErrors, ThrowOnError> => (options.client ?? client).put<TasksBulkUpdateResponses, TasksBulkUpdateErrors, ThrowOnError>({
     security: [{
@@ -2369,6 +2609,63 @@ export const tasksBulkUpdate = <ThrowOnError extends boolean = true>(options: Op
         'Content-Type': 'application/json',
         ...options.headers
     }
+});
+
+/**
+ * Empty the task trash
+ *
+ * Permanently deletes the tasks GET /tasks/deleted would return in projects the user is admin of. Tasks other users deleted are included unless include_others is false.
+ */
+export const tasksTrashEmpty = <ThrowOnError extends boolean = true>(options?: Options<TasksTrashEmptyData, ThrowOnError>): RequestResult<TasksTrashEmptyResponses, TasksTrashEmptyErrors, ThrowOnError> => (options?.client ?? client).delete<TasksTrashEmptyResponses, TasksTrashEmptyErrors, ThrowOnError>({
+    security: [{
+            key: 'JWTKeyAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }, {
+            key: 'APITokenAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
+    url: '/tasks/deleted',
+    ...options
+});
+
+/**
+ * List trashed tasks
+ *
+ * Returns soft-deleted tasks in non-archived projects the user can write to, newest deletion first. Trashed tasks are purged 30 days after deleted_at. Not available to link shares.
+ */
+export const tasksTrashList = <ThrowOnError extends boolean = true>(options?: Options<TasksTrashListData, ThrowOnError>): RequestResult<TasksTrashListResponses, TasksTrashListErrors, ThrowOnError> => (options?.client ?? client).get<TasksTrashListResponses, TasksTrashListErrors, ThrowOnError>({
+    security: [{
+            key: 'JWTKeyAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }, {
+            key: 'APITokenAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
+    url: '/tasks/deleted',
+    ...options
+});
+
+/**
+ * Count what emptying the task trash deletes
+ *
+ * Counts the tasks DELETE /tasks/deleted would purge, and how many of them other users deleted. Tasks deleted before the deleter was recorded count as deleted by others.
+ */
+export const tasksTrashCount = <ThrowOnError extends boolean = true>(options?: Options<TasksTrashCountData, ThrowOnError>): RequestResult<TasksTrashCountResponses, TasksTrashCountErrors, ThrowOnError> => (options?.client ?? client).get<TasksTrashCountResponses, TasksTrashCountErrors, ThrowOnError>({
+    security: [{
+            key: 'JWTKeyAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }, {
+            key: 'APITokenAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
+    url: '/tasks/deleted/count',
+    ...options
 });
 
 /**
@@ -2393,7 +2690,7 @@ export const taskTimeEntriesList = <ThrowOnError extends boolean = true>(options
 /**
  * Delete a task
  *
- * Deletes a task. Requires write access to its project.
+ * Moves a task to the trash. Requires write access to its project. Trashed tasks can be restored for 30 days before they are deleted permanently.
  */
 export const tasksDelete = <ThrowOnError extends boolean = true>(options: Options<TasksDeleteData, ThrowOnError>): RequestResult<TasksDeleteResponses, TasksDeleteErrors, ThrowOnError> => (options.client ?? client).delete<TasksDeleteResponses, TasksDeleteErrors, ThrowOnError>({
     security: [{
@@ -2911,9 +3208,28 @@ export const taskLabelsDelete = <ThrowOnError extends boolean = true>(options: O
 });
 
 /**
+ * Permanently delete a trashed task
+ *
+ * Purges a task that is already in the trash, with everything attached to it. Its time entries move to the task's project. Requires admin access to the project; not available to link shares.
+ */
+export const tasksDeletePermanently = <ThrowOnError extends boolean = true>(options: Options<TasksDeletePermanentlyData, ThrowOnError>): RequestResult<TasksDeletePermanentlyResponses, TasksDeletePermanentlyErrors, ThrowOnError> => (options.client ?? client).delete<TasksDeletePermanentlyResponses, TasksDeletePermanentlyErrors, ThrowOnError>({
+    security: [{
+            key: 'JWTKeyAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }, {
+            key: 'APITokenAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
+    url: '/tasks/{task}/permanent',
+    ...options
+});
+
+/**
  * Set a task's position in a view
  *
- * Sets where a task sorts within one of its project's views. The position is per view, so this only affects the view named by project_view_id. Requires write access to the task. Positions below the minimum spacing make the server recalculate every position in the view, so the returned value may differ from the one sent.
+ * Sets where a task sorts within one of its project's views, or within a non-kanban view of an ancestor project that lists it through include_subprojects. The position is per view, so this only affects the view named by project_view_id. Requires write access to the task. Positions below the minimum spacing make the server recalculate every position in the view, so the returned value may differ from the one sent.
  */
 export const tasksPositionUpdate = <ThrowOnError extends boolean = true>(options: Options<TasksPositionUpdateData, ThrowOnError>): RequestResult<TasksPositionUpdateResponses, TasksPositionUpdateErrors, ThrowOnError> => (options.client ?? client).put<TasksPositionUpdateResponses, TasksPositionUpdateErrors, ThrowOnError>({
     security: [{
@@ -2949,6 +3265,86 @@ export const tasksMarkRead = <ThrowOnError extends boolean = true>(options: Opti
             type: 'http'
         }],
     url: '/tasks/{task}/read',
+    ...options
+});
+
+/**
+ * List the references of a task
+ *
+ * Returns the references of a task to items in other systems, oldest first, paginated. Requires read access to the task.
+ */
+export const taskReferencesList = <ThrowOnError extends boolean = true>(options: Options<TaskReferencesListData, ThrowOnError>): RequestResult<TaskReferencesListResponses, TaskReferencesListErrors, ThrowOnError> => (options.client ?? client).get<TaskReferencesListResponses, TaskReferencesListErrors, ThrowOnError>({
+    security: [{
+            key: 'JWTKeyAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }, {
+            key: 'APITokenAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
+    url: '/tasks/{task}/references',
+    ...options
+});
+
+/**
+ * Create or update a reference of a task
+ *
+ * The only write path for references, meant for integrations that push state from another system. The normalized url identifies the reference within the task: if the task already has a reference with that url it is replaced, otherwise one is created. Fields left out of the body are cleared; created_by and created are kept. Repeating a request is safe: an upsert that changes nothing writes nothing and fires no event. Vikunja never fetches the url. Requires write access to the task; link shares cannot push references. An API token needs the tasks_references update permission.
+ */
+export const taskReferencesUpsert = <ThrowOnError extends boolean = true>(options: Options<TaskReferencesUpsertData, ThrowOnError>): RequestResult<TaskReferencesUpsertResponses, TaskReferencesUpsertErrors, ThrowOnError> => (options.client ?? client).put<TaskReferencesUpsertResponses, TaskReferencesUpsertErrors, ThrowOnError>({
+    security: [{
+            key: 'JWTKeyAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }, {
+            key: 'APITokenAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
+    url: '/tasks/{task}/references',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Delete a reference of a task
+ *
+ * Removes a reference from its task. It must belong to the task in the path. Requires write access to the task; link shares cannot delete references. Nothing in the other system is touched.
+ */
+export const taskReferencesDelete = <ThrowOnError extends boolean = true>(options: Options<TaskReferencesDeleteData, ThrowOnError>): RequestResult<TaskReferencesDeleteResponses, TaskReferencesDeleteErrors, ThrowOnError> => (options.client ?? client).delete<TaskReferencesDeleteResponses, TaskReferencesDeleteErrors, ThrowOnError>({
+    security: [{
+            key: 'JWTKeyAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }, {
+            key: 'APITokenAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
+    url: '/tasks/{task}/references/{reference}',
+    ...options
+});
+
+/**
+ * Get a reference of a task
+ *
+ * Returns one reference. It must belong to the task in the path. Sends an ETag; pass it as If-None-Match on a later read to get a 304 Not Modified.
+ */
+export const taskReferencesRead = <ThrowOnError extends boolean = true>(options: Options<TaskReferencesReadData, ThrowOnError>): RequestResult<TaskReferencesReadResponses, TaskReferencesReadErrors, ThrowOnError> => (options.client ?? client).get<TaskReferencesReadResponses, TaskReferencesReadErrors, ThrowOnError>({
+    security: [{
+            key: 'JWTKeyAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }, {
+            key: 'APITokenAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
+    url: '/tasks/{task}/references/{reference}',
     ...options
 });
 
@@ -2991,6 +3387,25 @@ export const tasksRelationsDelete = <ThrowOnError extends boolean = true>(option
             type: 'http'
         }],
     url: '/tasks/{task}/relations/{relationKind}/{otherTask}',
+    ...options
+});
+
+/**
+ * Restore a task from the trash
+ *
+ * Requires write access to the task's project; refused while the project is archived. The task returns to the default bucket (done bucket if done) and is positioned like a new task. Link shares with write access may restore.
+ */
+export const tasksRestore = <ThrowOnError extends boolean = true>(options: Options<TasksRestoreData, ThrowOnError>): RequestResult<TasksRestoreResponses, TasksRestoreErrors, ThrowOnError> => (options.client ?? client).post<TasksRestoreResponses, TasksRestoreErrors, ThrowOnError>({
+    security: [{
+            key: 'JWTKeyAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }, {
+            key: 'APITokenAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
+    url: '/tasks/{task}/restore',
     ...options
 });
 
@@ -3039,7 +3454,7 @@ export const teamsCreate = <ThrowOnError extends boolean = true>(options: Option
 /**
  * Delete a team
  *
- * Deletes a team and revokes the access it granted to all of its members. Only a team admin may delete it.
+ * Deletes a team and revokes the access it granted to all of its members. Only a team admin may delete it. Users who lose access to a project or its child projects lose their task assignments and subscriptions there; delete_webhooks and revoke_link_shares decide what happens to their webhooks and link shares.
  */
 export const teamsDelete = <ThrowOnError extends boolean = true>(options: Options<TeamsDeleteData, ThrowOnError>): RequestResult<TeamsDeleteResponses, TeamsDeleteErrors, ThrowOnError> => (options.client ?? client).delete<TeamsDeleteResponses, TeamsDeleteErrors, ThrowOnError>({
     security: [{
@@ -3146,7 +3561,7 @@ export const teamsMembersAdd = <ThrowOnError extends boolean = true>(options: Op
 /**
  * Remove a member from a team
  *
- * Removes a user from a team, revoking the access the team granted them. A team admin may remove anyone; a member may remove themselves. The last member of a team cannot be removed.
+ * Removes a user from a team, revoking the access the team granted them. A team admin may remove anyone; a member may remove themselves. The last member of a team cannot be removed. Users who lose access to a project or its child projects lose their task assignments and subscriptions there; delete_webhooks and revoke_link_shares decide what happens to their webhooks and link shares.
  */
 export const teamsMembersRemove = <ThrowOnError extends boolean = true>(options: Options<TeamsMembersRemoveData, ThrowOnError>): RequestResult<TeamsMembersRemoveResponses, TeamsMembersRemoveErrors, ThrowOnError> => (options.client ?? client).delete<TeamsMembersRemoveResponses, TeamsMembersRemoveErrors, ThrowOnError>({
     security: [{
@@ -3203,7 +3618,7 @@ export const timeEntriesList = <ThrowOnError extends boolean = true>(options?: O
 /**
  * Create a time entry
  *
- * Logs a manual time entry for the authenticated user. Exactly one of task_id / project_id must be set.
+ * Logs a time entry for the authenticated user. Set task_id or project_id, or neither for an entry only you can see. Omit end_time to start a running timer: your entries spanning a past start_time end there, and a running timer that doesn't span it stops at now.
  */
 export const timeEntriesCreate = <ThrowOnError extends boolean = true>(options: Options<TimeEntriesCreateData, ThrowOnError>): RequestResult<TimeEntriesCreateResponses, TimeEntriesCreateErrors, ThrowOnError> => (options.client ?? client).post<TimeEntriesCreateResponses, TimeEntriesCreateErrors, ThrowOnError>({
     security: [{
@@ -3306,7 +3721,7 @@ export const patchTimeEntriesRead = <ThrowOnError extends boolean = true>(option
 /**
  * Update a time entry
  *
- * Updates a time entry. Only the author may update it. The entry can be moved between a task and a project — exactly one of task_id / project_id must be set, and you need read access to the new one. PUT replaces all editable fields; use PATCH for a partial update.
+ * Updates a time entry. Only the author may update it. The entry can be moved between a task, a project and neither — at most one of task_id / project_id may be set, and you need read access to the new one. Omitting both keeps the current container; sending either replaces it, so 0 for both detaches the entry. PUT replaces all editable fields; use PATCH for a partial update.
  */
 export const timeEntriesUpdate = <ThrowOnError extends boolean = true>(options: Options<TimeEntriesUpdateData, ThrowOnError>): RequestResult<TimeEntriesUpdateResponses, TimeEntriesUpdateErrors, ThrowOnError> => (options.client ?? client).put<TimeEntriesUpdateResponses, TimeEntriesUpdateErrors, ThrowOnError>({
     security: [{
@@ -3426,6 +3841,21 @@ export const tokensDelete = <ThrowOnError extends boolean = true>(options: Optio
 });
 
 /**
+ * Rotate an API token
+ *
+ * Immediately replaces the secret of an owned token or a token belonging to an owned bot. Its permissions and expiry are preserved. The new secret is returned only in this response.
+ */
+export const tokensRotate = <ThrowOnError extends boolean = true>(options: Options<TokensRotateData, ThrowOnError>): RequestResult<TokensRotateResponses, TokensRotateErrors, ThrowOnError> => (options.client ?? client).post<TokensRotateResponses, TokensRotateErrors, ThrowOnError>({
+    security: [{
+            key: 'JWTKeyAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
+    url: '/tokens/{id}/rotate',
+    ...options
+});
+
+/**
  * Get the current user
  *
  * Returns the authenticated user together with their settings and computed account facts (auth_provider, is_local_user, is_admin, deletion_scheduled_at).
@@ -3466,7 +3896,7 @@ export const botsList = <ThrowOnError extends boolean = true>(options?: Options<
 /**
  * Create a bot user
  *
- * Creates a bot user owned by the authenticated user. The username must start with the 'bot-' prefix. Bots have no email or password and cannot create further bots. Requires a real user account — link shares cannot create bots.
+ * Creates a bot user owned by the authenticated user. The username must start with the 'bot-' prefix. Bots have no email or password and cannot create further bots. The owner becomes visible to anyone who can see the bot, as its bot_owner. Requires a real user account — link shares cannot create bots.
  */
 export const botsCreate = <ThrowOnError extends boolean = true>(options: Options<BotsCreateData, ThrowOnError>): RequestResult<BotsCreateResponses, BotsCreateErrors, ThrowOnError> => (options.client ?? client).post<BotsCreateResponses, BotsCreateErrors, ThrowOnError>({
     security: [{
@@ -3810,7 +4240,7 @@ export const sessionsDelete = <ThrowOnError extends boolean = true>(options: Opt
 /**
  * Upload your avatar
  *
- * Uploads an image as the authenticated user's avatar and switches their avatar provider to "upload". The image is validated to be an image, resized server-side, and stored as PNG. Replaces any previously uploaded avatar (idempotent replace, hence PUT). An image the server cannot decode fails with 400, an image over the pixel limit fails with 400 and code 4032, and the request fails with 503 and code 4037 when the server is too busy decoding other images.
+ * Uploads an image as the authenticated user's avatar and switches their avatar provider to "upload". The image is validated to be an image, resized server-side, and stored as PNG. Replaces any previously uploaded avatar (idempotent replace, hence PUT). An image the server cannot decode fails with 400, an image over the pixel or side length limit fails with 400 and code 4032, and the request fails with 503 and code 4037 when the server is too busy decoding other images.
  */
 export const userAvatarUpload = <ThrowOnError extends boolean = true>(options: Options<UserAvatarUploadData, ThrowOnError>): RequestResult<UserAvatarUploadResponses, UserAvatarUploadErrors, ThrowOnError> => (options.client ?? client).put<UserAvatarUploadResponses, UserAvatarUploadErrors, ThrowOnError>({
     ...formDataBodySerializer,
@@ -4015,6 +4445,94 @@ export const userUpdateSettings = <ThrowOnError extends boolean = true>(options:
             type: 'http'
         }],
     url: '/user/settings/general',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * List linked identities
+ *
+ * Returns the OpenID Connect identities linked to the authenticated user. The provider is resolved from the identity's issuer; provider_key and provider_name are empty when no configured provider matches it anymore. Not paginated: page and per_page always describe a single page.
+ */
+export const userIdentitiesList = <ThrowOnError extends boolean = true>(options?: Options<UserIdentitiesListData, ThrowOnError>): RequestResult<UserIdentitiesListResponses, UserIdentitiesListErrors, ThrowOnError> => (options?.client ?? client).get<UserIdentitiesListResponses, UserIdentitiesListErrors, ThrowOnError>({
+    security: [{
+            key: 'JWTKeyAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }, {
+            key: 'APITokenAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
+    url: '/user/settings/identities',
+    ...options
+});
+
+/**
+ * Link an identity
+ *
+ * Links the OpenID Connect identity behind an authorization code to the authenticated user, so they can log in through that provider. Requires the current password, plus a totp passcode when totp is enabled; failures count toward the account lockout and are throttled per user (429). These are checked before exchanging the code or consuming a prepared identity from the preview endpoint, so a rejected attempt can be retried with the same callback. Relinking an identity already linked to the user returns it unchanged. Fails with 409 if the identity belongs to another user or the user already linked this provider. Local accounts only.
+ */
+export const userIdentitiesLink = <ThrowOnError extends boolean = true>(options: Options<UserIdentitiesLinkData, ThrowOnError>): RequestResult<UserIdentitiesLinkResponses, UserIdentitiesLinkErrors, ThrowOnError> => (options.client ?? client).post<UserIdentitiesLinkResponses, UserIdentitiesLinkErrors, ThrowOnError>({
+    security: [{
+            key: 'JWTKeyAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }, {
+            key: 'APITokenAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
+    url: '/user/settings/identities',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Preview an identity before linking
+ *
+ * Exchanges the authorization code and returns the account from the verified ID token for confirmation. The prepared identity is bound to the authenticated local user and the callback, and expires after at most five minutes. Repeating this request reuses the prepared identity; password and totp checks on the link endpoint do not consume it on failure.
+ */
+export const userIdentitiesPreview = <ThrowOnError extends boolean = true>(options: Options<UserIdentitiesPreviewData, ThrowOnError>): RequestResult<UserIdentitiesPreviewResponses, UserIdentitiesPreviewErrors, ThrowOnError> => (options.client ?? client).post<UserIdentitiesPreviewResponses, UserIdentitiesPreviewErrors, ThrowOnError>({
+    security: [{
+            key: 'JWTKeyAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }, {
+            key: 'APITokenAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
+    url: '/user/settings/identities/preview',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Unlink an identity
+ *
+ * Removes a linked identity. Requires the current password, plus a totp passcode when totp is enabled; failures count toward the account lockout and are throttled per user (429). Another user's identity is a 404. Local accounts only.
+ */
+export const userIdentitiesUnlink = <ThrowOnError extends boolean = true>(options: Options<UserIdentitiesUnlinkData, ThrowOnError>): RequestResult<UserIdentitiesUnlinkResponses, UserIdentitiesUnlinkErrors, ThrowOnError> => (options.client ?? client).post<UserIdentitiesUnlinkResponses, UserIdentitiesUnlinkErrors, ThrowOnError>({
+    security: [{
+            key: 'JWTKeyAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }, {
+            key: 'APITokenAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
+    url: '/user/settings/identities/{identity}/unlink',
     ...options,
     headers: {
         'Content-Type': 'application/json',
@@ -4287,6 +4805,25 @@ export const userWebhooksUpdate = <ThrowOnError extends boolean = true>(options:
         'Content-Type': 'application/json',
         ...options.headers
     }
+});
+
+/**
+ * Enable a user webhook
+ *
+ * Lets a disabled user webhook deliver events again. The destination and credentials stay unchanged. Enabling an enabled webhook changes nothing. Only the owning user may enable it.
+ */
+export const userWebhooksEnable = <ThrowOnError extends boolean = true>(options: Options<UserWebhooksEnableData, ThrowOnError>): RequestResult<UserWebhooksEnableResponses, UserWebhooksEnableErrors, ThrowOnError> => (options.client ?? client).post<UserWebhooksEnableResponses, UserWebhooksEnableErrors, ThrowOnError>({
+    security: [{
+            key: 'JWTKeyAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }, {
+            key: 'APITokenAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
+    url: '/user/settings/webhooks/{webhook}/enable',
+    ...options
 });
 
 /**

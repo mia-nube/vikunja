@@ -6,6 +6,10 @@
 			:data-is-overdue="isOverdue(r) || undefined"
 			class="reminder-input"
 		>
+			<OverdueIndicator
+				v-if="isOverdue(r)"
+				class="reminder-overdue mie-2"
+			/>
 			<ReminderDetail
 				v-model="reminders[index]"
 				class="reminder-detail"
@@ -25,7 +29,7 @@
 		</div>
 
 		<ReminderDetail
-			:disabled="disabled"
+			v-if="!disabled"
 			:clear-after-update="true"
 			:default-relative-to="defaultRelativeTo"
 			:allow-absolute="allowAbsolute"
@@ -44,7 +48,8 @@ import {parseDateOrNull} from '@/helpers/parseDateOrNull'
 
 import BaseButton from '@/components/base/BaseButton.vue'
 import ReminderDetail from '@/components/tasks/partials/ReminderDetail.vue'
-import {useNow} from '@vueuse/core'
+import OverdueIndicator from '@/components/tasks/partials/OverdueIndicator.vue'
+import {useIntervalFn, useNow} from '@vueuse/core'
 
 const props = withDefaults(defineProps<{
 	modelValue?: ITaskReminder[],
@@ -64,7 +69,7 @@ const emit = defineEmits<{
 
 const reminders = ref<ITaskReminder[]>([])
 
-const now = useNow({interval: 1000})
+const now = useNow({scheduler: cb => useIntervalFn(cb, 1000)})
 
 function isOverdue(reminder: ITaskReminder): boolean {
 	const date = parseDateOrNull(reminder.reminder)
@@ -102,7 +107,8 @@ function removeReminderByIndex(index: number) {
 	display: flex;
 	align-items: center;
 
-	&[data-is-overdue] :deep(.datepicker .show) {
+	&[data-is-overdue] :deep(.datepicker .show),
+	.reminder-overdue {
 		color: var(--danger-text);
 	}
 

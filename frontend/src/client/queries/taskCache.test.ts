@@ -9,7 +9,9 @@ import {
 	type TaskResponse,
 } from './tasks'
 import {kanbanKeys, kanbanQuery, normalizeBucket, type BoardData} from './kanban'
+import {projectKeys} from './projects'
 import {
+	insertTaskIntoBoards,
 	invalidateTaskMembership,
 	mapTaskEverywhere,
 	replaceTaskEverywhere,
@@ -35,7 +37,7 @@ describe('task cache reconciliation', () => {
 		const list = taskKeys.list({project: 1})
 		const board = kanbanKeys.board(1, 8)
 		client.setQueryData(list, {items: [task], total: 4, page: 1, per_page: 25, total_pages: 1})
-		client.setQueryData(board, {buckets: [normalizeBucket({id: 5, count: 7, tasks: [task]})], pages: {5: 2}})
+		client.setQueryData(board, {buckets: [normalizeBucket({id: 5, count: 7, tasks: [task]})]})
 		removeTaskEverywhere(client, 3)
 		expect(client.getQueryData<PaginatedTaskResponse>(list)?.total).toBe(3)
 		expect(client.getQueryData<BoardData>(board)?.buckets[0].count).toBe(6)
@@ -50,7 +52,7 @@ describe('task cache reconciliation', () => {
 		const keys = [all, list, board, detail]
 		client.setQueryData(all, [other])
 		client.setQueryData(list, {items: [other], total: 1})
-		client.setQueryData(board, {buckets: [normalizeBucket({id: 3, count: 1, tasks: [other]})], pages: {3: 1}})
+		client.setQueryData(board, {buckets: [normalizeBucket({id: 3, count: 1, tasks: [other]})]})
 		client.setQueryData(detail, other)
 		await client.invalidateQueries({queryKey: list, refetchType: 'none'})
 		const before = keys.map(key => client.getQueryState(key)?.dataUpdateCount)
@@ -94,7 +96,6 @@ describe('task cache reconciliation', () => {
 		client.setQueryData(list, {items: [parent, child], total: 2})
 		client.setQueryData(board, {
 			buckets: [normalizeBucket({id: 3, count: 2, tasks: [parent, child]})],
-			pages: {3: 1},
 		})
 		replaceTaskEverywhere(client, {id: 2, project_id: 2})
 		const moved = normalizeTask({id: 2, project_id: 2, title: 'child'})
@@ -102,7 +103,6 @@ describe('task cache reconciliation', () => {
 		expect(client.getQueryData<PaginatedTaskResponse>(list)).toEqual({items: [kept], total: 1})
 		expect(client.getQueryData<BoardData>(board)).toEqual({
 			buckets: [normalizeBucket({id: 3, count: 1, tasks: [kept]})],
-			pages: {3: 1},
 		})
 	})
 	it('updates a parent and its subtask one after the other without recursing forever', () => {
@@ -127,7 +127,6 @@ describe('task cache reconciliation', () => {
 		const otherBoard = kanbanKeys.board(1, 5)
 		const seed = (): BoardData => ({
 			buckets: [normalizeBucket({id: 3, count: 9, tasks: [parent, dragged]})],
-			pages: {3: 1},
 		})
 		client.setQueryData(source, seed())
 		client.setQueryData(otherBoard, seed())
@@ -183,5 +182,57 @@ describe('task cache reconciliation', () => {
 		replaceTaskEverywhere(client, {id: 3, project_id: 2, title: 'new'})
 		expect(client.getQueryData<PaginatedTaskResponse>(list)).toEqual({items: [], total: 0})
 		expect(client.getQueryCache().getAll().map(query => query.queryKey)).toEqual([list])
+	})
+	it('replaces a stale copy of an inserted card instead of showing it twice', () => {
+		const client = new QueryClient()
+		const board = kanbanKeys.board(1, 2)
+		client.setQueryData(projectKeys.detail(1), {
+			id: 1,
+			views: [{
+				id: 2,
+				bucket_configuration_mode: 'manual',
+				default_bucket_id: 4,
+			}],
+		})
+		client.setQueryData(board, {
+			buckets: [
+				normalizeBucket({
+					id: 3,
+					count: 2,
+					tasks: [
+						{
+							id: 9,
+							project_id: 1,
+						},
+						{
+							id: 1,
+							project_id: 1,
+						},
+					],
+				}),
+				normalizeBucket({
+					id: 4,
+					count: 0,
+					tasks: [],
+				}),
+			],
+		})
+		insertTaskIntoBoards(client, {
+			id: 9,
+			project_id: 1,
+		})
+		expect(client.getQueryData<BoardData>(board)?.buckets.map(bucket => ({
+			count: bucket.count,
+			ids: bucket.tasks.map(task => task.id),
+		}))).toEqual([
+			{
+				count: 1,
+				ids: [1],
+			},
+			{
+				count: 1,
+				ids: [9],
+			},
+		])
 	})
 })

@@ -81,8 +81,7 @@
 				<FilterPopup
 					v-if="!isSavedFilterProject({id: projectId})"
 					v-model="params"
-					:view-id="viewId"
-					:project-id="projectId"
+					:view
 					@update:modelValue="taskList.loadTasks()"
 				/>
 			</div>
@@ -243,6 +242,10 @@
 								<tr
 									v-for="t in tasks"
 									:key="t.id"
+									:aria-selected="canWrite ? selection.isSelected(t.id) : undefined"
+									:tabindex="canWrite ? 0 : undefined"
+									v-bind="selection.rowListeners(t.id)"
+									@keydown="toggleFocusedRow(t.id, $event)"
 								>
 									<td v-if="activeColumns.index">
 										<RouterLink :to="taskDetailRoutes[t.id]">
@@ -330,11 +333,23 @@
 						</table>
 					</div>
 
+					<AddTask
+						v-if="canWrite"
+						class="table-view__add-task d-print-none"
+						:autofocus="false"
+					/>
+
 					<Pagination
 						:total-pages="totalPages"
 						:current-page="currentPage"
 					/>
 				</Card>
+
+				<BulkEditBar
+					v-if="selection.hasSelection.value"
+					:selection="selection"
+					:project-id="projectId"
+				/>
 			</div>
 		</template>
 	</ProjectWrapper>
@@ -358,10 +373,13 @@ import Sort from '@/components/tasks/partials/Sort.vue'
 import FilterPopup from '@/components/project/partials/FilterPopup.vue'
 import Pagination from '@/components/misc/Pagination.vue'
 import Popup from '@/components/misc/Popup.vue'
+import AddTask from '@/components/tasks/AddTask.vue'
+import BulkEditBar from '@/components/tasks/partials/BulkEditBar.vue'
 
 import type {SortBy} from '@/composables/useTaskList'
 import {useTaskList} from '@/composables/useTaskList'
 import type {TaskResponse} from '@/client/queries/tasks'
+import type {ProjectView} from '@/client/generated'
 import {useTableSort} from '@/composables/useTableSort'
 import {useDelayedLoading} from '@/composables/useDelayedLoading'
 import AssigneeList from '@/components/tasks/partials/AssigneeList.vue'
@@ -369,14 +387,26 @@ import {getTaskIdentifier} from '@/helpers/task'
 import { camelCase } from 'change-case'
 import {isSavedFilterProject} from '@/client/queries/projects'
 import {useProjects} from '@/composables/useProjects'
+import {useCurrentProject} from '@/composables/useCurrentProject'
+import {PERMISSIONS as Permissions} from '@/constants/permissions'
+import {useTaskSelection} from '@/composables/useTaskSelection'
+import {useMatchingTasks} from '@/composables/useTasks'
+import {eventToShortcutString} from '@/helpers/shortcut'
 
 const props = defineProps<{
 	isLoadingProject: boolean,
 	projectId: number,
 	viewId: number,
+	view: ProjectView,
 }>()
 
 const projectList = useProjects()
+const {currentProject: project} = useCurrentProject()
+
+const canWrite = computed(() => typeof project.value?.max_permission === 'number' &&
+	project.value.max_permission > Permissions.READ &&
+	project.value.id > 0 &&
+	!project.value.is_archived)
 
 const columnsTrigger = ref<ComponentPublicInstance | null>(null)
 const columnsTriggerEl = computed<HTMLElement | null>(() => (columnsTrigger.value?.$el as HTMLElement) ?? null)
@@ -412,11 +442,13 @@ const taskList = useTaskList(
 	() => props.viewId, 
 	sortBy.value,
 	() => ['comment_count', 'is_unread'],
+	() => props.view,
 )
 
 const {
 	params,
 	totalPages,
+	selector,
 	currentPage,
 	sortByParam,
 } = taskList
@@ -440,6 +472,16 @@ function setActiveColumnsSortParam() {
 		}, {})
 }
 
+const matching = useMatchingTasks(selector, () => canWrite.value && totalPages.value > 1)
+const selection = useTaskSelection(computed(() => canWrite.value ? tasks.value : []), matching)
+
+function toggleFocusedRow(id: number, e: KeyboardEvent) {
+	if (e.target === e.currentTarget && ['KeyX', ' '].includes(eventToShortcutString(e))) {
+		e.preventDefault()
+		selection.toggle(id)
+	}
+}
+
 // TODO: re-enable opening task detail in modal
 // const router = useRouter()
 const taskDetailRoutes = computed(() => Object.fromEntries(
@@ -460,6 +502,27 @@ const taskDetailRoutes = computed(() => Object.fromEntries(
 	overflow-x: auto;
 	overflow-y: hidden;
 
+	tr[aria-selected="true"],
+	&.is-hoverable tbody tr[aria-selected="true"]:hover {
+		background-color: hsla(var(--primary-hsl), .15);
+	}
+
+	tr[aria-selected="true"] > td:first-child {
+		// Not a box-shadow: Firefox paints a seam next to the cell with one.
+		background: linear-gradient(var(--primary), var(--primary)) no-repeat left / 3px 100%;
+
+		[dir="rtl"] & {
+			background-position: right;
+		}
+	}
+
+	// box-shadow, the global focus ring, does not paint on rows of a collapsed table.
+	tbody tr[tabindex]:focus-visible {
+		box-shadow: none;
+		outline: 2px solid hsla(var(--primary-hsl), .5);
+		outline-offset: -2px;
+	}
+
 	th {
 		white-space: nowrap;
 	}
@@ -467,6 +530,10 @@ const taskDetailRoutes = computed(() => Object.fromEntries(
 	.user {
 		margin: 0;
 	}
+}
+
+.table-view__add-task {
+	padding: 1rem;
 }
 
 .columns-filter {

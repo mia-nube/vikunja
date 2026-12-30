@@ -2,16 +2,18 @@
 	<div
 		ref="multiselectRoot"
 		class="multiselect"
-		:class="{'has-search-results': searchResultsVisible, 'is-disabled': disabled}"
+		:class="{'has-search-results': searchResultsVisible, 'is-disabled': disabled, 'opens-upwards': resultsAbove}"
 		tabindex="-1"
 		:aria-disabled="disabled"
 		@focus="focus"
+		@focusout="handleFocusOut"
 	>
 		<div
 			class="control"
 			:class="{'is-loading': showLoading || localLoading}"
 		>
 			<div
+				ref="inputWrapper"
 				class="input-wrapper input"
 				:class="{'has-multiple': hasMultiple, 'has-removal-button': removalAvailable && !disabled}"
 			>
@@ -62,7 +64,9 @@
 					@keyup="search"
 					@keyup.enter.exact.prevent="() => createOrSelectOnEnter()"
 					@keydown="clearKeyupGuard"
+					@keydown.enter.exact="preventFormSubmitWhileOpen"
 					@keydown.down.exact.prevent="() => preSelect(0)"
+					@keydown.up.exact="preSelectPinnedCreate"
 					@keydown.esc="handleEscape"
 					@focus="handleFocus"
 				>
@@ -81,10 +85,13 @@
 			<div
 				v-if="searchResultsVisible"
 				:id="listboxId"
+				ref="resultsEl"
 				class="search-results"
-				:class="{'search-results-inline': inline}"
+				:class="{'search-results-inline': inline, 'has-pinned-create': createPinned && creatableAvailable}"
+				:style="inline ? undefined : resultsStyle"
 				role="listbox"
 				:aria-label="accessibleName"
+				tabindex="-1"
 			>
 				<BaseButton
 					v-for="(data, index) in filteredSearchResults"
@@ -92,6 +99,7 @@
 					:ref="(el) => setResult(el, index)"
 					class="search-result-button is-fullwidth"
 					role="option"
+					tabindex="-1"
 					@keydown.up.prevent="() => preSelect(index - 1)"
 					@keydown.down.prevent="() => preSelect(index + 1)"
 					@keydown.esc="closeAndRefocus"
@@ -117,7 +125,9 @@
 					v-if="creatableAvailable"
 					:ref="(el) => setResult(el, filteredSearchResults.length)"
 					class="search-result-button is-fullwidth is-create-option"
+					:class="{'is-pinned': createPinned}"
 					role="option"
+					tabindex="-1"
 					@keydown.up.prevent="() => preSelect(filteredSearchResults.length - 1)"
 					@keydown.down.prevent="() => preSelect(filteredSearchResults.length + 1)"
 					@keydown.esc="closeAndRefocus"
@@ -166,7 +176,19 @@
 </template>
 
 <script setup lang="ts" generic="T extends Record<string, unknown>">
-import {computed, onBeforeUnmount, onMounted, ref, toRefs, useId, watch, type ComponentPublicInstance, type Ref} from 'vue'
+import {
+	computed,
+	nextTick,
+	onBeforeUnmount,
+	onMounted,
+	ref,
+	toRefs,
+	useId,
+	watch,
+	type ComponentPublicInstance,
+	type Ref,
+} from 'vue'
+import {autoUpdate, computePosition, flip, size} from '@floating-ui/dom'
 import {useI18n} from 'vue-i18n'
 
 import {closeWhenClickedOutside} from '@/helpers/closeWhenClickedOutside'
@@ -193,6 +215,13 @@ const props = withDefaults(defineProps<{
 	name?: string
 	/** If true, will provide an 'add this as a new value' entry which  fires an @create event when clicking on it. */
 	creatable?: boolean
+	/** If true (and `creatable` is true), the create option stays visible at the bottom of the list, is reachable with ArrowUp from the input and is offered even if a result matches the query exactly. Useful where duplicate names are legitimate (e.g. tasks). */
+	createPinned?: boolean
+	/**
+	 * Enter selects a matching result or focuses the create option for confirmation.
+	 * Requires a synchronous search listener, such as local label filtering.
+	 */
+	confirmCreateOnEnter?: boolean
 	/** When set and `creatable` is false, shows a non-interactive hint row explaining why a non-matching query can't be added. */
 	creationDisabledMessage?: string
 	/** The text shown next to the new value option. */
@@ -203,6 +232,8 @@ const props = withDefaults(defineProps<{
 	multiple?: boolean
 	/** If true, displays the search results inline instead of using a dropdown. */
 	inline?: boolean
+	/** The side of the input the results dropdown opens on. Flips when there is no room. */
+	resultsPlacement?: 'bottom' | 'top'
 	/** If true, shows search results when no query is specified. */
 	showEmpty?: boolean
 	/** The delay in ms after which the search event will be fired. Used to avoid hitting the network on every keystroke. */
@@ -223,11 +254,14 @@ const props = withDefaults(defineProps<{
 	searchResults: () => [] as T[],
 	label: '',
 	creatable: false,
+	createPinned: false,
+	confirmCreateOnEnter: false,
 	creationDisabledMessage: '',
 	createPlaceholder: () => useI18n().t('input.multiselect.createPlaceholder'),
 	selectPlaceholder: () => useI18n().t('input.multiselect.selectPlaceholder'),
 	multiple: false,
 	inline: false,
+	resultsPlacement: 'bottom',
 	showEmpty: false,
 	searchDelay: 200,
 	closeAfterSelect: true,
@@ -250,7 +284,7 @@ const emit = defineEmits<{
 	 */
 	'select': [value: T],
 	/**
-	 * If nothing or no exact match was found and `creatable` is true, this event is triggered with the current value of the search query.
+	 * If nothing or no exact match was found (or `createPinned` is set) and `creatable` is true, this event is triggered with the current value of the search query.
 	 */
 	'create': [query: string],
 	/**
@@ -322,6 +356,54 @@ const searchResultsVisible = computed(() => {
 	)
 })
 
+const inputWrapper = ref<HTMLElement | null>(null)
+const resultsEl = ref<HTMLElement | null>(null)
+const resultsStyle = ref<Record<string, string>>({})
+const resultsAbove = ref(false)
+// 4rem app header ($navbar-height) plus a small margin, same as Popup.
+const VIEWPORT_PADDING = {top: 72, right: 8, bottom: 8, left: 8}
+
+async function updateResultsPosition() {
+	if (!inputWrapper.value || !resultsEl.value) {
+		return
+	}
+	let maxBlockSize = 0
+	let inlineSize = 0
+	const {x, y, placement} = await computePosition(inputWrapper.value, resultsEl.value, {
+		placement: `${props.resultsPlacement}-start`,
+		strategy: 'fixed',
+		middleware: [
+			flip({padding: VIEWPORT_PADDING, fallbackStrategy: 'initialPlacement'}),
+			size({
+				padding: VIEWPORT_PADDING,
+				apply: ({availableHeight, rects}) => {
+					maxBlockSize = availableHeight
+					inlineSize = rects.reference.width
+				},
+			}),
+		],
+	})
+	resultsAbove.value = placement.startsWith('top')
+	resultsStyle.value = {
+		left: `${x}px`,
+		top: `${y}px`,
+		inlineSize: `${inlineSize}px`,
+		maxBlockSize: `min(50vh, ${Math.max(maxBlockSize, 0)}px)`,
+	}
+}
+
+let stopAutoUpdate: (() => void) | null = null
+watch([searchResultsVisible, resultsEl], ([visible, el]) => {
+	stopAutoUpdate?.()
+	stopAutoUpdate = null
+	if (!visible || !el || !inputWrapper.value || props.inline) {
+		resultsAbove.value = false
+		return
+	}
+	stopAutoUpdate = autoUpdate(inputWrapper.value, el, updateResultsPosition)
+}, {flush: 'post'})
+onBeforeUnmount(() => stopAutoUpdate?.())
+
 const queryHasExactMatch = computed(() => {
 	const hasResult = filteredSearchResults.value.some((elem: T) => elementInResults(elem, props.label, query.value))
 	const hasQueryAlreadyAdded = props.multiple && selectedItems.value.some((elem: T) => elementInResults(elem, props.label, query.value))
@@ -329,7 +411,7 @@ const queryHasExactMatch = computed(() => {
 	return hasResult || hasQueryAlreadyAdded
 })
 
-const creatableAvailable = computed(() => props.creatable && query.value !== '' && !queryHasExactMatch.value)
+const creatableAvailable = computed(() => props.creatable && query.value !== '' && (props.createPinned || !queryHasExactMatch.value))
 
 // Shown in place of the create option when creation is disabled and the query matches nothing, so the field doesn't look dead.
 const creationHintVisible = computed(() => props.creationDisabledMessage !== '' && !props.creatable && query.value !== '' && !queryHasExactMatch.value)
@@ -398,6 +480,20 @@ function hideSearchResultsHandler(e: MouseEvent) {
 
 function closeSearchResults() {
 	showSearchResults.value = false
+}
+
+// A null relatedTarget is ignored: iOS Safari doesn't focus a tapped option, so closing here would drop the click.
+function handleFocusOut(e: FocusEvent) {
+	if (e.relatedTarget instanceof Node && !multiselectRoot.value?.contains(e.relatedTarget)) {
+		closeSearchResults()
+	}
+}
+
+// Enter picks a result on keyup; its keydown must not submit a surrounding form first.
+function preventFormSubmitWhileOpen(e: KeyboardEvent) {
+	if (searchResultsVisible.value) {
+		e.preventDefault()
+	}
 }
 
 function handleEscape(e: KeyboardEvent) {
@@ -470,7 +566,7 @@ function select(object: T | null) {
 	}
 
 	emit('select', object)
-	if (props.closeAfterSelect && filteredSearchResults.value.length > 0 && !creatableAvailable.value) {
+	if (props.closeAfterSelect && filteredSearchResults.value.length > 0 && (!creatableAvailable.value || props.createPinned)) {
 		closeSearchResults()
 	}
 	refocusInput()
@@ -520,6 +616,15 @@ function preSelect(index: number) {
 	}
 }
 
+function preSelectPinnedCreate(e: KeyboardEvent) {
+	if (!props.createPinned || !creatableAvailable.value || !searchResultsVisible.value) {
+		return
+	}
+
+	e.preventDefault()
+	preSelect(filteredSearchResults.value.length)
+}
+
 function create() {
 	if (query.value === '') {
 		return
@@ -533,9 +638,22 @@ function create() {
 	refocusInput()
 }
 
-function createOrSelectOnEnter() {
+async function createOrSelectOnEnter() {
 	if (ignoreNextKeyup) {
 		return
+	}
+
+	if (props.confirmCreateOnEnter) {
+		if (searchTimeout.value !== null) {
+			clearTimeout(searchTimeout.value)
+			searchTimeout.value = null
+		}
+
+		// Flush the debounced search; synchronous listeners update the result prop on the next render.
+		emit('search', query.value)
+		localLoading.value = false
+		showSearchResults.value = true
+		await nextTick()
 	}
 
 	if (!creatableAvailable.value && searchResults.value.length === 1) {
@@ -550,6 +668,15 @@ function createOrSelectOnEnter() {
 			select(exactMatch)
 		}
 
+		return
+	}
+
+	if (props.confirmCreateOnEnter) {
+		if (filteredSearchResults.value.length > 0) {
+			select(filteredSearchResults.value[0])
+		} else {
+			preSelect(0)
+		}
 		return
 	}
 
@@ -611,6 +738,7 @@ function focus() {
 		inline-size: 100%;
 		align-items: center;
 		border: none !important;
+		transition: none;
 		background: transparent;
 		block-size: auto;
 
@@ -648,6 +776,15 @@ function focus() {
 	}
 }
 
+.has-search-results.opens-upwards .input-wrapper {
+	border-radius: 0 0 $radius $radius;
+
+	&, &:focus-within {
+		border-block-start-color: var(--grey-200) !important;
+		border-block-end-color: var(--primary) !important;
+	}
+}
+
 .search-results {
 	background: var(--white);
 	border-radius: 0 0 $radius $radius;
@@ -656,12 +793,21 @@ function focus() {
 
 	max-block-size: 50vh;
 	overflow: hidden auto;
-	position: absolute;
+	position: fixed;
 	z-index: 100;
-	inset-inline: 0;
-	inline-size: 100%;
 	box-sizing: border-box;
 	clip-path: inset(0);
+
+	.opens-upwards & {
+		border-radius: $radius $radius 0 0;
+		border-block-start: 1px solid var(--primary);
+		border-block-end: none;
+	}
+
+	// Keeps keyboard-focused results from scrolling underneath the pinned create option.
+	&.has-pinned-create {
+		scroll-padding-block-end: 3.5rem;
+	}
 }
 
 .search-results-inline {
@@ -692,6 +838,14 @@ function focus() {
 		overflow: hidden;
 		min-inline-size: 0;
 		flex: 1 1 auto;
+	}
+
+	&.is-pinned {
+		position: sticky;
+		inset-block-end: 0;
+		z-index: 1;
+		background: var(--white);
+		border-block-start: 1px solid var(--grey-200);
 	}
 
 	&:focus,

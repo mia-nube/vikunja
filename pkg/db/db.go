@@ -31,24 +31,25 @@ import (
 	"code.vikunja.io/api/pkg/config"
 	"code.vikunja.io/api/pkg/log"
 
-	"github.com/prometheus/client_golang/prometheus"
-	"github.com/prometheus/client_golang/prometheus/collectors"
+	"github.com/go-sql-driver/mysql"
 	"xorm.io/builder"
 	"xorm.io/xorm"
 	"xorm.io/xorm/names"
 	"xorm.io/xorm/schemas"
 
-	_ "github.com/go-sql-driver/mysql" // Because.
 	_ "github.com/jackc/pgx/v5/stdlib" // Because.
 	_ "github.com/mattn/go-sqlite3"    // Because.
 )
 
 var (
-	// We only want one instance of the engine, so we can create it once and reuse it
-	x *xorm.Engine
+	x           *xorm.Engine
+	writeEngine *xorm.Engine
+	engineReady = make(chan struct{})
 	// paradedbInstalled marks whether the paradedb extension is available
 	// and can be used for full text search.
 	paradedbInstalled bool
+	// unaccentAvailable makes ILIKE accent-insensitive on postgres.
+	unaccentAvailable bool
 )
 
 var postgresConnectionCredentials = regexp.MustCompile(`(?i)(postgres(?:ql)?://)[^@\s"]+@`)
@@ -141,10 +142,34 @@ func CreateDBEngine() (engine *xorm.Engine, err error) {
 		return nil, err
 	}
 
-	engine.AddHook(writeInvalidationHook{})
+	engine.AddHook(sessionHook{pool: &primaryPool})
+	writeEngine, err = newWriteEngine(engine)
+	if err != nil {
+		_ = engine.Close()
+		return nil, err
+	}
 
 	x = engine
+	close(engineReady)
 	return
+}
+
+// SQLite sets the BEGIN mode per connection. Keep nested reads on the deferred pool.
+func newWriteEngine(engine *xorm.Engine) (*xorm.Engine, error) {
+	if engine.Dialect().URI().DBType != schemas.SQLITE {
+		return engine, nil
+	}
+	writer, err := xorm.NewEngine("sqlite3", engine.DataSourceName()+"&_txlock=immediate")
+	if err != nil {
+		return nil, err
+	}
+	writer.SetTableMapper(engine.GetTableMapper())
+	writer.SetColumnMapper(engine.GetColumnMapper())
+	writer.SetLogger(engine.Logger())
+	writer.SetTZLocation(engine.GetTZLocation())
+	writer.SetTZDatabase(engine.GetTZDatabase())
+	writer.AddHook(sessionHook{pool: &sqliteWriterPool})
+	return writer, nil
 }
 
 func initMysqlEngine() (engine *xorm.Engine, err error) {
@@ -162,9 +187,25 @@ func initMysqlEngine() (engine *xorm.Engine, err error) {
 		host,
 		config.DatabaseDatabase.GetString(),
 		config.DatabaseTLS.GetString())
-	engine, err = xorm.NewEngine("mysql", connStr)
+	// Xorm has no transaction options, so every pooled connection needs this default.
+	engine, err = xorm.NewEngine("mysql", connStr+"&transaction_isolation=%27READ-COMMITTED%27")
 	if err != nil {
 		return
+	}
+	if err = engine.Ping(); err != nil {
+		var mysqlErr *mysql.MySQLError
+		if !errors.As(err, &mysqlErr) || mysqlErr.Number != 1193 {
+			_ = engine.Close()
+			return nil, err
+		}
+		if err = engine.Close(); err != nil {
+			return nil, err
+		}
+		// Older MariaDB releases use the legacy variable name.
+		engine, err = xorm.NewEngine("mysql", connStr+"&tx_isolation=%27READ-COMMITTED%27")
+		if err != nil {
+			return nil, err
+		}
 	}
 	engine.SetMaxOpenConns(config.DatabaseMaxOpenConnections.GetInt())
 	engine.SetMaxIdleConns(config.DatabaseMaxIdleConnections.GetInt())
@@ -264,6 +305,7 @@ func initPostgresEngine() (engine *xorm.Engine, err error) {
 	}
 
 	checkParadeDB(engine)
+	checkUnaccent(engine)
 	if !paradedbInstalled {
 		return engine, nil
 	}
@@ -292,6 +334,7 @@ func newPostgresEngine(queryExecMode string) (engine *xorm.Engine, err error) {
 		config.DatabaseSslRootCert.GetString(),
 		queryExecMode,
 	)
+	connStr += "&default_transaction_isolation=read%20committed"
 
 	engine, err = xorm.NewEngine("pgx", connStr)
 	if err != nil {
@@ -391,12 +434,7 @@ func initSqliteEngine() (engine *xorm.Engine, err error) {
 	}
 
 	if path == DatabasePathMemory {
-		// Use a temp file with WAL mode instead of in-memory shared cache.
-		// Shared cache (file::memory:?cache=shared) uses table-level locking
-		// where _busy_timeout is ineffective (returns SQLITE_LOCKED, not
-		// SQLITE_BUSY) and concurrent connections deadlock. A temp file with
-		// WAL mode provides proper concurrency: readers never block writers,
-		// and _busy_timeout handles write-write contention.
+		// Shared in-memory databases use table locks that bypass busy_timeout.
 		tmpDir, mkErr := os.MkdirTemp("", "vikunja-*")
 		if mkErr != nil {
 			return nil, fmt.Errorf("could not create temp directory for ephemeral database: %w", mkErr)
@@ -433,9 +471,6 @@ func initSqliteEngine() (engine *xorm.Engine, err error) {
 		_ = os.Remove(path) // Remove the file to not prevent the db from creating another one
 	}
 
-	// WAL mode allows concurrent readers alongside a single writer without
-	// blocking each other. busy_timeout makes concurrent writers wait (up to
-	// 5 s) instead of failing immediately with SQLITE_BUSY.
 	engine, err = xorm.NewEngine("sqlite3", path+"?_busy_timeout=5000&_journal_mode=WAL")
 	return
 }
@@ -587,16 +622,37 @@ func WipeEverything() error {
 	return nil
 }
 
-// NewSession creates a new xorm session with an active transaction.
+// Ping checks connectivity without reserving a second connection for a transaction.
+func Ping() error {
+	return x.Ping()
+}
+
+// NewSession creates an active transaction (READ COMMITTED on MySQL and PostgreSQL).
 // The caller must call s.Commit() on success or s.Rollback() on error.
 // s.Close() will auto-rollback any uncommitted transaction.
 func NewSession() *xorm.Session {
-	s := x.NewSession()
-	attachSessionCache(s)
-	if err := s.Begin(); err != nil {
-		log.Fatalf("Failed to begin database transaction: %s", err)
+	s, err := beginSession(x)
+	if err != nil {
+		panic(fmt.Errorf("failed to begin database transaction: %w", err))
 	}
 	return s
+}
+
+// NewWriteSession reserves SQLite's writer before permission checks establish a read snapshot.
+func NewWriteSession() (*xorm.Session, error) {
+	return beginSession(writeEngine)
+}
+
+func beginSession(engine *xorm.Engine) (*xorm.Session, error) {
+	s := engine.NewSession()
+	cache := attachSessionCache(s)
+	// Skip Callers, beginSession and New[Write]Session.
+	runtime.Callers(3, cache.caller[:])
+	if err := s.Begin(); err != nil {
+		_ = s.Close()
+		return nil, err
+	}
+	return s, nil
 }
 
 // NewAutocommitSession has no transaction: writes are durable immediately and Commit/Rollback are no-ops.
@@ -615,20 +671,6 @@ func NewReadSession() *xorm.Session {
 // Type returns the db type of the currently configured db
 func Type() schemas.DBType {
 	return x.Dialect().URI().DBType
-}
-
-// RegisterConnectionPoolMetrics exposes pool stats so exhaustion is visible before
-// the instance stops responding. Label is the db type only — never a path or name.
-func RegisterConnectionPoolMetrics(registry *prometheus.Registry) {
-	if x == nil {
-		log.Warningf("Database not initialized, skipping connection pool metrics")
-		return
-	}
-
-	err := registry.Register(collectors.NewDBStatsCollector(x.DB().DB, string(Type())))
-	if err != nil {
-		log.Criticalf("Could not register db stats metrics: %s", err)
-	}
 }
 
 func GetDialect() string {
@@ -659,6 +701,23 @@ func checkParadeDB(engine *xorm.Engine) {
 
 	paradedbInstalled = true
 	log.Debug("ParadeDB extension detected, using @@@ search operator")
+}
+
+// checkUnaccent calls unaccent() instead of querying pg_extension so an
+// extension outside the search_path counts as unavailable.
+func checkUnaccent(engine *xorm.Engine) {
+	if engine.Dialect().URI().DBType != schemas.POSTGRES {
+		return
+	}
+
+	var result string
+	if _, err := engine.SQL("SELECT unaccent('a')").Get(&result); err != nil {
+		log.Debugf("unaccent extension not available, search stays accent-sensitive: %v", err)
+		return
+	}
+
+	unaccentAvailable = true
+	log.Info("unaccent extension detected, search is accent-insensitive")
 }
 
 func CreateParadeDBIndexes() error {

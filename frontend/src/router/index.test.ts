@@ -42,6 +42,23 @@ describe('settings route matching', () => {
 	})
 })
 
+describe('task routes', () => {
+	it('routes numeric ids to the task detail and anything else to the ref resolver', () => {
+		expect(router.resolve('/tasks/12').name).toBe('task.detail')
+		expect(router.resolve('/tasks/PROJ-12').name).toBe('task.by-ref')
+		expect(router.resolve('/tasks/42-12').name).toBe('task.by-ref')
+		expect(router.resolve('/tasks/by/upcoming').name).toBe('tasks.range')
+	})
+})
+
+describe('legacy list routes', () => {
+	it('matches old list urls so they redirect to projects', () => {
+		for (const path of ['/lists', '/lists/5', '/lists/5/1']) {
+			expect(router.resolve(path).name).toBe('lists')
+		}
+	})
+})
+
 function route(query: RouteLocation['query'] = {}, hash = '', name = 'home') {
 	return {
 		name,
@@ -85,7 +102,7 @@ describe('getAuthForRoute email confirmation', () => {
 
 		expect(authStore.verifyEmail).toHaveBeenCalledWith('token-123')
 		expect(localStorage.getItem('emailConfirmToken')).toBeNull()
-		expect(result).toEqual({name: 'user.settings.email-update'})
+		expect(result).toEqual({name: 'user.settings.email-update', hash: ''})
 		expect(success).toHaveBeenCalledOnce()
 	})
 
@@ -111,7 +128,7 @@ describe('getAuthForRoute email confirmation', () => {
 
 		const result = await getAuthForRoute(route({userEmailConfirm: 'token-123'}), authStore)
 
-		expect(result).toEqual({name: 'home'})
+		expect(result).toEqual({name: 'home', hash: ''})
 		expect(success).not.toHaveBeenCalled()
 	})
 
@@ -123,7 +140,7 @@ describe('getAuthForRoute email confirmation', () => {
 
 		const result = await getAuthForRoute(route({userEmailConfirm: 'token-123'}), authStore)
 
-		expect(result).toEqual({name: 'home'})
+		expect(result).toEqual({name: 'home', hash: ''})
 		expect(error).toHaveBeenCalledWith(cause)
 	})
 
@@ -149,6 +166,21 @@ describe('getAuthForRoute account tokens in the fragment', () => {
 		await getAuthForRoute(route({}, '#userEmailConfirm=token-123'), authStore)
 
 		expect(authStore.verifyEmail).toHaveBeenCalledWith('token-123')
+	})
+
+	it.each([
+		['succeeds', {}],
+		['fails', {verifyEmail: vi.fn().mockRejectedValue(new Error('invalid token'))}],
+	])('does not carry the token into the redirect when redeeming %s', async (_, overrides) => {
+		const authStore = authStoreStub(overrides)
+		const to = route({}, '#userEmailConfirm=token-123')
+
+		const result = await getAuthForRoute(to, authStore) as {name: string, hash?: string}
+		// Mirrors how router.beforeEach builds the redirect (#4448).
+		const next = {hash: to.hash, ...result}
+		await getAuthForRoute(route({}, next.hash, next.name), authStore)
+
+		expect(authStore.verifyEmail).toHaveBeenCalledOnce()
 	})
 
 	it('stores an email confirmation token for the login page', async () => {

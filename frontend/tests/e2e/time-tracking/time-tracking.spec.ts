@@ -7,6 +7,7 @@ import {TimeEntryFactory} from '../../factories/time_entry'
 import {LicenseFactory} from '../../factories/license'
 import {UserFactory} from '../../factories/user'
 import {UserProjectFactory} from '../../factories/users_project'
+import {clickTaskAction} from '../../support/taskDetail'
 
 // Pick a project in the form's project picker. Waits for the project store to
 // hydrate (the sidebar shows it) before searching so the result is there.
@@ -30,7 +31,7 @@ async function selectTask(form: Locator, title: string) {
 // Open the time-tracking section on a task detail page.
 async function openTaskTimeTracking(page: Page, taskId: number): Promise<Locator> {
 	await page.goto(`/tasks/${taskId}`)
-	await page.locator('[data-cy="taskTrackTimeAction"]').click()
+	await clickTaskAction(page, 'Track time')
 	const section = page.locator('.task-time-tracking')
 	await expect(section).toBeVisible()
 	return section
@@ -237,16 +238,23 @@ test.describe('Time tracking', () => {
 
 		test('edits an entry from the list', async ({authenticatedPage: page, apiContext, userToken}) => {
 			await ProjectFactory.create(1, {id: 1, title: 'Edit project'}, false)
-			await TimeEntryFactory.create(1, {id: 1, project_id: 1, comment: 'original comment'}, false)
+			await TaskFactory.create(1, {id: 1, project_id: 1, title: 'Tracked task'}, false)
+			await TimeEntryFactory.create(1, {id: 1, task_id: 1, comment: 'original comment'}, false)
+			const taskRequests: string[] = []
+			page.on('request', request => {
+				if (/\/api\/v2\/tasks\/\d+$/.test(new URL(request.url()).pathname)) taskRequests.push(request.url())
+			})
 
 			await page.goto('/time-tracking')
 			const entries = page.locator('[data-cy="timeEntry"]')
 			await expect(entries).toHaveCount(1)
-			await expect(entries.first()).toContainText('original comment')
+			await expect(entries.first()).toContainText('Tracked task')
+			await expect(entries.first()).toContainText('Edit project')
 
 			await entries.first().locator('[data-cy="editTimeEntry"]').click()
 			const form = page.locator('[data-cy="timeEntryForm"]')
 			const comment = form.locator('[data-cy="timeEntryComment"]')
+			await expect(form.locator('.multiselect').nth(1).locator('input')).toHaveValue('Tracked task')
 			await expect(comment).toHaveValue('original comment')
 			await comment.fill('edited comment')
 			await form.locator('[data-cy="updateTimeEntry"]').click()
@@ -258,7 +266,8 @@ test.describe('Time tracking', () => {
 			await expect(entries.first()).toContainText('edited comment')
 			const stored = await apiContext.get('/api/v2/time-entries/1', {headers: {Authorization: `Bearer ${userToken}`}})
 			expect(stored.ok()).toBeTruthy()
-			expect((await stored.json()).comment).toBe('edited comment')
+			expect(await stored.json()).toMatchObject({comment: 'edited comment', task_id: 1, task: {id: 1, title: 'Tracked task'}})
+			expect(taskRequests).toEqual([])
 		})
 
 		test('keeps a newer draft when an earlier update finishes', async ({
@@ -402,6 +411,132 @@ test.describe('Time tracking', () => {
 			await input.press('Backspace')
 			await expect(input).toHaveValue('')
 			await expect(userMultiselect.locator('.search-results')).toHaveCount(0)
+		})
+
+		test.describe('without project or task', () => {
+			test('logs an entry with nothing selected', async ({
+				authenticatedPage: page,
+				apiContext,
+				userToken,
+			}) => {
+				await page.goto('/time-tracking')
+				await page.locator('[data-cy="addTimeEntry"]').click()
+				const form = page.locator('[data-cy="timeEntryForm"]')
+				await expect(form.locator('[data-cy="timeEntryPrivateHint"]')).toBeVisible()
+
+				await form.locator('[data-cy="timeEntryComment"]').fill('private work')
+				await form.locator('[data-cy="smartFill"]').click()
+				await form.locator('[data-cy="saveTimeEntry"]').click()
+
+				const entry = page.locator('[data-cy="timeEntry"]').filter({hasText: 'private work'})
+				await expect(entry.locator('[data-cy="timeEntryNoProject"]')).toBeVisible()
+				await page.reload()
+				await expect(entry.locator('[data-cy="timeEntryNoProject"]')).toBeVisible()
+
+				const stored = await apiContext.get('/api/v2/time-entries', {
+					headers: {Authorization: `Bearer ${userToken}`},
+				})
+				expect((await stored.json()).items).toEqual([
+					expect.objectContaining({
+						comment: 'private work',
+						task_id: 0,
+						project_id: 0,
+					}),
+				])
+			})
+
+			test('starts a timer with nothing selected', async ({
+				authenticatedPage: page,
+				apiContext,
+				userToken,
+			}) => {
+				await page.goto('/time-tracking')
+				await page.locator('[data-cy="addTimeEntry"]').click()
+				await page.locator('[data-cy="timeEntryForm"] [data-cy="startTimer"]').click()
+
+				const badge = page.locator('[data-cy="timerBadge"]')
+				await expect(badge).toContainText('No project')
+
+				const stored = await apiContext.get('/api/v2/time-entries', {
+					headers: {Authorization: `Bearer ${userToken}`},
+				})
+				expect((await stored.json()).items).toEqual([
+					expect.objectContaining({
+						task_id: 0,
+						project_id: 0,
+						end_time: null,
+					}),
+				])
+				await page.reload()
+				await expect(badge).toContainText('No project')
+			})
+
+			test('clearing the project of an entry detaches it', async ({
+				authenticatedPage: page,
+				apiContext,
+				userToken,
+			}) => {
+				await ProjectFactory.create(1, {
+					id: 1,
+					title: 'Detach project',
+				}, false)
+				await TimeEntryFactory.create(1, {
+					id: 1,
+					project_id: 1,
+					comment: 'was on a project',
+				}, false)
+
+				await page.goto('/time-tracking')
+				const entry = page.locator('[data-cy="timeEntry"]').filter({hasText: 'was on a project'})
+				await expect(entry).toContainText('Detach project')
+				await entry.locator('[data-cy="editTimeEntry"]').click()
+
+				const form = page.locator('[data-cy="timeEntryForm"]')
+				await form.locator('.multiselect').first().locator('.removal-button').click()
+				await expect(form.locator('[data-cy="timeEntryPrivateHint"]')).toBeVisible()
+				await form.locator('[data-cy="updateTimeEntry"]').click()
+
+				await expect(entry.locator('[data-cy="timeEntryNoProject"]')).toBeVisible()
+				const stored = await apiContext.get('/api/v2/time-entries/1', {
+					headers: {Authorization: `Bearer ${userToken}`},
+				})
+				expect(await stored.json()).toMatchObject({
+					task_id: 0,
+					project_id: 0,
+				})
+			})
+
+			test('editing only the comment keeps the project', async ({
+				authenticatedPage: page,
+				apiContext,
+				userToken,
+			}) => {
+				await ProjectFactory.create(1, {
+					id: 1,
+					title: 'Keep project',
+				}, false)
+				await TimeEntryFactory.create(1, {
+					id: 1,
+					project_id: 1,
+					comment: 'before',
+				}, false)
+
+				await page.goto('/time-tracking')
+				const entries = page.locator('[data-cy="timeEntry"]')
+				await entries.first().locator('[data-cy="editTimeEntry"]').click()
+				const form = page.locator('[data-cy="timeEntryForm"]')
+				await form.locator('[data-cy="timeEntryComment"]').fill('after')
+				await form.locator('[data-cy="updateTimeEntry"]').click()
+
+				await expect(entries.first()).toContainText('after')
+				const stored = await apiContext.get('/api/v2/time-entries/1', {
+					headers: {Authorization: `Bearer ${userToken}`},
+				})
+				expect(await stored.json()).toMatchObject({
+					project_id: 1,
+					comment: 'after',
+				})
+			})
 		})
 	})
 

@@ -320,13 +320,7 @@
 		},
 		"delete": {
 			"title": "刪除 \"{project}\"",
-			"header": "刪除此專案",
-			"text1": "確定要刪除此專案及其所有內容嗎？",
-			"text2": "這包含所有任務，且無法復原！",
-			"success": "專案已成功刪除。",
-			"tasksToDelete": "此操作將不可逆地移除約 {count} 筆任務，完成後將無法復原。",
-			"tasksAndChildProjectsToDelete": "這將不可逆地刪除 {tasks} 個任務和 {projects} 個專案。",
-			"noTasksToDelete": "此列表不包含任何任務，可以安全刪除。"
+			"header": "刪除此專案"
 		},
 		"duplicate": {
 			"title": "複製此專案",
@@ -659,7 +653,6 @@
 		"custom": "自定義",
 		"id": "ID",
 		"created": "建立於",
-		"createdBy": "由 {0} 建立",
 		"actions": "操作",
 		"cannotBeUndone": "此操作無法復原！",
 		"avatarOfUser": "{user} 頭像",
@@ -843,37 +836,14 @@
 			"updated": "更新於 {0}",
 			"doneAt": "已完成 {0}",
 			"updateSuccess": "任務已儲存。",
-			"deleteSuccess": "任務已刪除。",
 			"belongsToProject": "此任務屬於專案「{project}」",
 			"back": "返回專案",
 			"due": "截止至 {at}",
 			"scrollToBottom": "滾動至底部",
-			"organization": "機構",
-			"management": "管理",
-			"dateAndTime": "日期與時間",
-			"delete": {
-				"header": "刪除此任務",
-				"text1": "您確定要移除此任務嗎？",
-				"text2": "此操作將一併移除與此任務相關的所有附件、提醒及關聯項目，且無法復原！"
-			},
 			"actions": {
-				"assign": "分配給用户",
-				"label": "新增標籤",
-				"priority": "設定優先級",
-				"dueDate": "設定截止日期",
-				"startDate": "設定開始日期",
-				"endDate": "設定結束日期",
-				"reminders": "設定提醒",
-				"repeatAfter": "設定重複間隔",
-				"percentDone": "設定進度",
-				"attachments": "新增附件",
-				"relatedTasks": "新增關聯",
 				"moveProject": "移動",
 				"duplicate": "複製",
-				"color": "設定顏色",
-				"delete": "刪除",
-				"favorite": "收藏",
-				"unfavorite": "移除收藏"
+				"delete": "刪除"
 			}
 		},
 		"attributes": {
@@ -1003,9 +973,6 @@
 			"dateAndTime": "日期與時間"
 		},
 		"repeat": {
-			"everyDay": "每天",
-			"everyWeek": "每週",
-			"every30d": "每 30 天",
 			"monthly": "每月",
 			"hours": "小時",
 			"days": "天",
@@ -1101,10 +1068,6 @@
 			"title": "甘特圖"
 		}
 	},
-	"update": {
-		"available": "有新版本可用！",
-		"do": "立即更新"
-	},
 	"menu": {
 		"edit": "編輯",
 		"archive": "封存",
@@ -1133,7 +1096,6 @@
 	"quickActions": {
 		"commands": "命令",
 		"placeholder": "輸入指令或搜尋……",
-		"hint": "您可以使用 {project} 將搜尋範圍限制在特定專案。將 {project} 或 {label}（標籤）與搜尋查詢結合，可搜尋具有這些標籤或屬於該專案的任務。使用 {assignee} 則僅搜尋團隊。",
 		"tasks": "任務",
 		"projects": "項目",
 		"teams": "團隊",

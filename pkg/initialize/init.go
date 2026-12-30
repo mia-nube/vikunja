@@ -121,6 +121,9 @@ func FullInitWithoutAsync() {
 		}
 		log.Errorf("Error initializing OpenID Connect providers: %s", err)
 	}
+	if err := openid.RequiredProviderUnavailable(); err != nil {
+		log.Fatalf("%s", err)
+	}
 
 	// Load translations
 	i18n.Init()
@@ -140,6 +143,7 @@ func FullInit() {
 	models.RegisterOverdueReminderCron()
 	models.RegisterUserDeletionCron()
 	models.RegisterTaskCleanupCron()
+	models.RegisterProjectCleanupCron()
 	models.RegisterOldExportCleanupCron()
 	migrationmodule.RegisterImportUploadCleanupCron()
 	models.RegisterAddTaskToFilterViewCron()

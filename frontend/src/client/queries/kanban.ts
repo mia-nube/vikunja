@@ -24,7 +24,7 @@ export type BucketResponse = Omit<Bucket,
 	tasks: TaskResponse[]
 }
 
-export type BoardData = {buckets: BucketResponse[], pages: Record<number, number>}
+export type BoardData = {buckets: BucketResponse[]}
 
 export function normalizeBucket(bucket: Bucket): BucketResponse {
 	if (typeof bucket.id !== 'number') {
@@ -46,6 +46,11 @@ export function bucketHasMore(bucket: BucketResponse): boolean {
 	return bucket.tasks.length < bucket.count
 }
 
+// Derived from the loaded tasks: moving tasks out of a bucket shifts the server's page offsets.
+export function nextBucketPage(bucket: BucketResponse): number {
+	return Math.floor(bucket.tasks.length / TASKS_PER_BUCKET) + 1
+}
+
 export const kanbanKeys = {
 	all: ['kanban'] as const,
 	view: (project: number, view: number) => [...kanbanKeys.all, project, view] as const,
@@ -53,6 +58,7 @@ export const kanbanKeys = {
 		[...kanbanKeys.view(project, view), params] as const,
 	projectOf: (key: QueryKey): number | undefined => key[1] as number | undefined,
 	viewOf: (key: QueryKey): number | undefined => key[2] as number | undefined,
+	paramsOf: (key: QueryKey): TaskFilterParams | undefined => key[3] as TaskFilterParams | undefined,
 }
 
 // Own key root: everything under kanbanKeys holds BoardData.
@@ -79,11 +85,7 @@ export function kanbanQuery(project: number, view: number, params: TaskFilterPar
 				query: {...params, ...BUCKET_TASK_PARAMS},
 				signal,
 			})
-			const buckets = (data.items ?? []).map(normalizeBucket)
-			return {
-				buckets,
-				pages: Object.fromEntries(buckets.map(bucket => [bucket.id, 1])),
-			}
+			return {buckets: (data.items ?? []).map(normalizeBucket)}
 		},
 		enabled: project !== 0 && view !== 0,
 	})

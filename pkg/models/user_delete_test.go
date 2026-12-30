@@ -391,6 +391,144 @@ func TestDeleteUser(t *testing.T) {
 			db.AssertExists(t, "projects", map[string]interface{}{"id": projectID, "owner_id": u.ID}, false)
 		}
 	})
+	// Modified by mia·nube on 2026-12-30: upstream runs the trash and identity
+	// cases with user 6, whose shared projects refuse the deletion here, and
+	// hands a shared trashed project over instead of refusing.
+	t.Run("purges the user's trashed projects", func(t *testing.T) {
+		db.LoadAndAssertFixtures(t)
+		files.InitTestFileFixtures(t)
+		s := db.NewSession()
+		defer s.Close()
+		notifications.Fake()
+		t.Cleanup(notifications.Unfake)
+
+		u := insertDeletionTestUser(t, s, "trash-owner")
+		_, err := s.Table("projects").In("id", []int64{
+			45,
+			46,
+		}).Update(map[string]any{"owner_id": u.ID})
+		require.NoError(t, err)
+		live := &Project{Title: "live project with a trashed task", OwnerID: u.ID}
+		insertTestProject(t, s, live)
+		fileIDs := []int64{}
+		for _, projectID := range []int64{46, live.ID} {
+			task := &Task{Title: "trashed task", ProjectID: projectID, CreatedByID: u.ID, Index: 900}
+			_, err = s.Insert(task)
+			require.NoError(t, err)
+			f := insertDeletionTestFile(t, s, u, "trashed.txt")
+			fileIDs = append(fileIDs, f.ID)
+			_, err = s.Insert(&TaskAttachment{TaskID: task.ID, FileID: f.ID, CreatedByID: u.ID})
+			require.NoError(t, err)
+			_, err = s.ID(task.ID).Delete(&Task{})
+			require.NoError(t, err)
+		}
+
+		events.ClearDispatchedEvents()
+		require.NoError(t, DeleteUser(s, u))
+		require.NoError(t, s.Commit())
+		events.DispatchPending(context.Background(), s)
+		for _, projectID := range []int64{45, 46, live.ID} {
+			db.AssertMissing(t, "projects", map[string]interface{}{"id": projectID})
+			db.AssertMissing(t, "tasks", map[string]interface{}{"project_id": projectID})
+		}
+		for _, id := range fileIDs {
+			assertStoredFileAbsent(t, id)
+		}
+		doers := purgedProjectDoers(t)
+		assert.Contains(t, doers, int64(45))
+		assert.Contains(t, doers, int64(46))
+		assert.Nil(t, doers[45], "the system purges")
+	})
+	t.Run("a shared trashed project refuses the deletion", func(t *testing.T) {
+		db.LoadAndAssertFixtures(t)
+		s := db.NewSession()
+		defer s.Close()
+		notifications.Fake()
+		t.Cleanup(notifications.Unfake)
+
+		u := insertDeletionTestUser(t, s, "shared-trash-owner")
+		_, err := s.Table("projects").In("id", []int64{
+			45,
+			46,
+		}).Update(map[string]any{"owner_id": u.ID})
+		require.NoError(t, err)
+		_, err = s.Insert(&ProjectUser{
+			ProjectID:  45,
+			UserID:     4,
+			Permission: PermissionRead,
+		})
+		require.NoError(t, err)
+
+		deletionRefused(t, DeleteUser(s, u))
+		deletionRefused(t, CheckUserDeletable(s, u))
+	})
+	t.Run("a trashed sub-project under someone else's trashed parent refuses the deletion", func(t *testing.T) {
+		db.LoadAndAssertFixtures(t)
+		s := db.NewSession()
+		defer s.Close()
+		notifications.Fake()
+		t.Cleanup(notifications.Unfake)
+
+		u := insertDeletionTestUser(t, s, "trash-child-owner")
+		_, err := s.Table("projects").Where("id = ?", 46).Update(map[string]any{"owner_id": u.ID})
+		require.NoError(t, err)
+
+		deletionRefused(t, DeleteUser(s, u))
+	})
+	t.Run("someone else's trashed sub-project refuses the deletion", func(t *testing.T) {
+		db.LoadAndAssertFixtures(t)
+		s := db.NewSession()
+		defer s.Close()
+		notifications.Fake()
+		t.Cleanup(notifications.Unfake)
+
+		u := insertDeletionTestUser(t, s, "trash-parent-owner")
+		_, err := s.Table("projects").Where("id = ?", 45).Update(map[string]any{"owner_id": u.ID})
+		require.NoError(t, err)
+
+		deletionRefused(t, DeleteUser(s, u))
+	})
+	t.Run("a file a duplicated task still uses stays", func(t *testing.T) {
+		db.LoadAndAssertFixtures(t)
+		files.InitTestFileFixtures(t)
+		s := db.NewSession()
+		defer s.Close()
+		notifications.Fake()
+		t.Cleanup(notifications.Unfake)
+
+		u := insertDeletionTestUser(t, s, "file-sharer")
+		f := insertDeletionTestFile(t, s, u, "shared.txt")
+		own := &TaskAttachment{TaskID: 1, FileID: f.ID, CreatedByID: u.ID}
+		_, err := s.Insert(own)
+		require.NoError(t, err)
+		duplicate, err := own.DuplicateTo(s, 2, &user.User{ID: 1})
+		require.NoError(t, err)
+
+		require.NoError(t, DeleteUser(s, u))
+		require.NoError(t, s.Commit())
+		events.DispatchPending(context.Background(), s)
+
+		db.AssertMissing(t, "task_attachments", map[string]interface{}{"id": own.ID})
+		db.AssertExists(t, "task_attachments", map[string]interface{}{"id": duplicate.ID, "file_id": f.ID}, false)
+		_, err = files.FileStat(f)
+		require.NoError(t, err)
+	})
+	t.Run("removes linked identities", func(t *testing.T) {
+		db.LoadAndAssertFixtures(t)
+		s := db.NewSession()
+		defer s.Close()
+		notifications.Fake()
+		t.Cleanup(notifications.Unfake)
+
+		u := insertDeletionTestUser(t, s, "linked")
+		_, err := s.Insert(&user.Identity{UserID: u.ID, Issuer: "https://id.example.com", Subject: "linked"})
+		require.NoError(t, err)
+
+		require.NoError(t, DeleteUser(s, u))
+		require.NoError(t, s.Commit())
+		db.AssertMissing(t, "user_identities", map[string]interface{}{"user_id": u.ID})
+		db.AssertExists(t, "user_identities", map[string]interface{}{"user_id": 1}, false)
+	})
 	t.Run("user with no projects", func(t *testing.T) {
 		db.LoadAndAssertFixtures(t)
 		s := db.NewSession()
@@ -512,6 +650,60 @@ func TestDeleteUser(t *testing.T) {
 }
 
 // GHSA-4hv6-xc92-j86g
+// Modified by mia·nube on 2026-12-30: user 4 instead of 3 in these webhook tests,
+// because user 3 owns shared projects and is refused.
+func TestDeleteUser_RemovesOwnedWebhooks(t *testing.T) {
+	db.LoadAndAssertFixtures(t)
+	s := db.NewSession()
+	defer s.Close()
+	notifications.Fake()
+	t.Cleanup(notifications.Unfake)
+	_, err := s.ID(1).Cols("owner_id").Update(&Webhook{OwnerID: 4})
+	require.NoError(t, err)
+
+	require.NoError(t, DeleteUser(s, &user.User{ID: 4}))
+	require.NoError(t, s.Commit())
+
+	db.AssertMissing(t, "webhooks", map[string]interface{}{"id": 1})
+}
+
+func TestDeleteUser_KeepsWebhooksCreatedForOthers(t *testing.T) {
+	db.LoadAndAssertFixtures(t)
+	s := db.NewSession()
+	defer s.Close()
+	notifications.Fake()
+	t.Cleanup(notifications.Unfake)
+	_, err := s.ID(1).Cols("created_by_id").Update(&Webhook{CreatedByID: 4})
+	require.NoError(t, err)
+
+	require.NoError(t, DeleteUser(s, &user.User{ID: 4}))
+	require.NoError(t, s.Commit())
+
+	db.AssertExists(t, "webhooks", map[string]interface{}{"id": 1, "created_by_id": 4, "owner_id": 1}, false)
+}
+
+func TestDeleteUser_ListsWebhookWithDeletedCreator(t *testing.T) {
+	db.LoadAndAssertFixtures(t)
+	s := db.NewSession()
+	defer s.Close()
+	notifications.Fake()
+	t.Cleanup(notifications.Unfake)
+	_, err := s.ID(1).Cols("created_by_id").Update(&Webhook{CreatedByID: 4})
+	require.NoError(t, err)
+	require.NoError(t, DeleteUser(s, &user.User{ID: 4}))
+	require.NoError(t, s.Commit())
+
+	owner, err := user.GetUserByID(s, 1)
+	require.NoError(t, err)
+	result, _, _, err := (&Webhook{ProjectID: 1}).ReadAll(s, owner, "", 1, 50)
+	require.NoError(t, err)
+	ws := result.([]*Webhook)
+	require.Len(t, ws, 1)
+	assert.Equal(t, int64(1), ws[0].ID)
+	assert.Nil(t, ws[0].CreatedBy)
+	assert.Equal(t, int64(1), ws[0].Owner.ID)
+}
+
 func TestDeleteUser_RevokesSessions(t *testing.T) {
 	db.LoadAndAssertFixtures(t)
 	s := db.NewSession()
@@ -555,6 +747,48 @@ func TestDeleteUser_RemovesReactions(t *testing.T) {
 
 	db.AssertMissing(t, "reactions", map[string]interface{}{"user_id": u.ID})
 	db.AssertExists(t, "reactions", map[string]interface{}{"user_id": 1}, false)
+}
+
+// Modified by mia·nube on 2026-12-30: upstream keeps the entries on projects and
+// tasks; here every entry of the user goes. User 4 instead of 1, who is refused.
+func TestDeleteUser_RemovesTimeEntries(t *testing.T) {
+	db.LoadAndAssertFixtures(t)
+	s := db.NewSession()
+	defer s.Close()
+	notifications.Fake()
+	t.Cleanup(notifications.Unfake)
+
+	start := time.Date(2018, 12, 1, 10, 0, 0, 0, time.UTC)
+	own := &TimeEntry{
+		UserID:    4,
+		StartTime: start,
+	}
+	ownInProject := &TimeEntry{
+		UserID:    4,
+		ProjectID: 3,
+		StartTime: start,
+	}
+	ownOnForeignTask := &TimeEntry{
+		UserID:    4,
+		TaskID:    32,
+		StartTime: start,
+	}
+	other := &TimeEntry{
+		UserID:    3,
+		StartTime: start,
+	}
+	_, err := s.Insert(own, ownInProject, ownOnForeignTask, other)
+	require.NoError(t, err)
+
+	u, err := user.GetUserByID(s, 4)
+	require.NoError(t, err)
+	require.NoError(t, DeleteUser(s, u))
+	require.NoError(t, s.Commit())
+
+	db.AssertMissing(t, "time_entries", map[string]interface{}{"id": own.ID})
+	db.AssertMissing(t, "time_entries", map[string]interface{}{"id": ownInProject.ID})
+	db.AssertMissing(t, "time_entries", map[string]interface{}{"id": ownOnForeignTask.ID})
+	db.AssertExists(t, "time_entries", map[string]interface{}{"id": other.ID}, false)
 }
 
 // GHSA-hq66-9qg8-jwqg

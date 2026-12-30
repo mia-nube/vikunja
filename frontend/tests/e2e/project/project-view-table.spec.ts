@@ -1,6 +1,9 @@
 import {test, expect} from '../../support/fixtures'
 import {TaskFactory} from '../../factories/task'
-import {createProjects} from './prepareProjects'
+import {ProjectFactory} from '../../factories/project'
+import {UserFactory} from '../../factories/user'
+import {UserProjectFactory} from '../../factories/users_project'
+import {createDefaultViews, createProjects} from './prepareProjects'
 import {createTasksWithPriorities, createTasksWithSearch} from '../../support/filterTestHelpers'
 
 test.describe('Project View Table', () => {
@@ -33,13 +36,13 @@ test.describe('Project View Table', () => {
 		await page.locator('.project-table .filter-container .card.columns-filter .card-content').getByText('Priority').click()
 
 		// Wait for Priority checkbox to be checked
-		await expect(page.getByRole('checkbox', {name: 'Checkbox Priority'})).toBeChecked()
+		await expect(page.getByRole('checkbox', {name: 'Priority', exact: true})).toBeChecked()
 
 		// Click Done checkbox to disable Done column (click on the text like Cypress does)
 		await page.locator('.project-table .filter-container .card.columns-filter .card-content').getByText('Done', {exact: true}).click()
 
 		// Wait for Done checkbox to be unchecked
-		await expect(page.getByRole('checkbox', {name: 'Checkbox Done', exact: true})).not.toBeChecked()
+		await expect(page.getByRole('checkbox', {name: 'Done', exact: true})).not.toBeChecked()
 
 		// Verify Priority column is now visible
 		await expect(page.locator('.project-table table.table th').filter({hasText: 'Priority'})).toBeVisible()
@@ -117,5 +120,71 @@ test.describe('Project View Table', () => {
 
 		// Verify only one task row is shown (the search result)
 		await expect(page.locator('.project-table table.table tbody tr')).toHaveCount(1)
+	})
+
+	test('Should create a task from the table view', async ({authenticatedPage: page}) => {
+		await createProjects(1)
+		await TaskFactory.create(1, {
+			project_id: 1,
+		})
+		await page.goto('/projects/1/3')
+		await expect(page.locator('.project-table tbody tr')).toHaveCount(1)
+
+		await page.locator('.project-table .task-add textarea').fill('Task from the table')
+		await page.locator('.project-table .task-add textarea').press('Enter')
+
+		await expect(page.locator('.project-table tbody tr')).toHaveCount(2)
+		await expect(page.locator('.project-table table.table')).toContainText('Task from the table')
+	})
+
+	test('Should not show the task input for an archived project', async ({authenticatedPage: page}) => {
+		await ProjectFactory.create(1, {
+			is_archived: true,
+		})
+		await createDefaultViews(1)
+		await TaskFactory.create(1, {
+			project_id: 1,
+		})
+		await page.goto('/projects/1/3')
+
+		await expect(page.locator('.project-table tbody tr')).toHaveCount(1)
+		await expect(page.locator('.project-table .task-add')).toHaveCount(0)
+
+		const row = page.locator('.project-table tbody tr').first()
+		await row.click({modifiers: ['ControlOrMeta'], position: {x: 2, y: 2}})
+		await expect(row).not.toHaveAttribute('aria-selected')
+		await expect(page.getByRole('region', {name: 'Edit selected tasks'})).toHaveCount(0)
+	})
+
+	test('Should not show the task input for a project shared read only', async ({authenticatedPage: page}) => {
+		await UserFactory.create(2)
+		await ProjectFactory.create(2, {
+			owner_id: '{increment}',
+		})
+		await UserProjectFactory.create(1, {
+			project_id: 2,
+			user_id: 1,
+			permission: 0,
+		})
+		await createDefaultViews(2)
+		const [task] = await TaskFactory.create(1, {
+			project_id: 2,
+		})
+		await page.goto('/projects/2/3')
+
+		await expect(page.locator('.project-table tbody tr')).toHaveCount(1)
+		await expect(page.locator('.project-table .task-add')).toHaveCount(0)
+
+		const row = page.locator('.project-table tbody tr').first()
+		await row.click({modifiers: ['ControlOrMeta'], position: {x: 2, y: 2}})
+		await expect(row).not.toHaveAttribute('aria-selected')
+		await expect(page.getByRole('region', {name: 'Edit selected tasks'})).toHaveCount(0)
+
+		const [newTab] = await Promise.all([
+			page.context().waitForEvent('page'),
+			row.getByRole('link', {name: task.title, exact: true}).click({modifiers: ['ControlOrMeta']}),
+		])
+		await expect(newTab).toHaveURL(new RegExp(`/tasks/${task.id}$`))
+		await expect(page).toHaveURL(/\/projects\/2\/3$/)
 	})
 })

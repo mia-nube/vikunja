@@ -2442,7 +2442,7 @@ const docTemplate = `{
                         "JWTKeyAuth": []
                     }
                 ],
-                "description": "Delets a project",
+                "description": "Moves a project and all its sub-projects to the trash. They are deleted permanently after 30 days.",
                 "produces": [
                     "application/json"
                 ],
@@ -3163,6 +3163,12 @@ const docTemplate = `{
                         "name": "view",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "If set to ` + "`" + `count` + "`" + `, each bucket includes the number of tasks in it. Costs one query per bucket.",
+                        "name": "expand",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -3285,6 +3291,12 @@ const docTemplate = `{
                         "name": "view",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "If true, also returns tasks from all descendant subprojects the user can access. Their position in this view is stored separately from the one in their own project's views.",
+                        "name": "include_subprojects",
+                        "in": "query"
                     },
                     {
                         "type": "integer",
@@ -6192,7 +6204,7 @@ const docTemplate = `{
                         "JWTKeyAuth": []
                     }
                 ],
-                "description": "Copies a task with all its properties (labels, assignees, attachments, reminders) into the same project. Creates a \"copied from\" relation between the new and original task.",
+                "description": "Copies a task with all its properties (labels, assignees, attachments, references, reminders) into the same project. Creates a \"copied from\" relation between the new and original task.",
                 "consumes": [
                     "application/json"
                 ],
@@ -9478,7 +9490,7 @@ const docTemplate = `{
                     "minLength": 1
                 },
                 "token": {
-                    "description": "The actual api key. Only visible after creation.",
+                    "description": "The actual api key. Only visible upon creation or rotation.",
                     "type": "string"
                 }
             }
@@ -9493,7 +9505,7 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "count": {
-                    "description": "The number of tasks currently in this bucket",
+                    "description": "The number of tasks currently in this bucket. On the bucket list, only filled with expand=count.",
                     "type": "integer"
                 },
                 "created": {
@@ -9828,6 +9840,18 @@ const docTemplate = `{
                     "description": "A timestamp when this project was created. You cannot change this value.",
                     "type": "string"
                 },
+                "deleted_at": {
+                    "description": "When this project was moved to the trash. Trashed projects are removed permanently 30 days later.",
+                    "type": "string"
+                },
+                "deleted_by": {
+                    "description": "The user who moved this project to the trash. Only present on trashed projects.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/user.User"
+                        }
+                    ]
+                },
                 "description": {
                     "description": "The description of the project.",
                     "type": "string"
@@ -9842,7 +9866,7 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "identifier": {
-                    "description": "The unique project short identifier. Used to build task identifiers.",
+                    "description": "The project short identifier, unique among the projects its creator can access. Used to build task identifiers.",
                     "type": "string",
                     "maxLength": 10,
                     "minLength": 0
@@ -9853,6 +9877,9 @@ const docTemplate = `{
                 },
                 "is_favorite": {
                     "description": "True if a project is a favorite. Favorite projects show up in a separate parent project. This value depends on the user making the call to the api.",
+                    "type": "boolean"
+                },
+                "is_shared": {
                     "type": "boolean"
                 },
                 "max_permission": {
@@ -10242,7 +10269,7 @@ const docTemplate = `{
                     }
                 },
                 "bucket_id": {
-                    "description": "The bucket id. Will only be populated when the task is accessed via a view with buckets.\nCan be used to move a task between buckets. In that case, the new bucket must be in the same view as the old one.",
+                    "description": "The bucket id. Populated for the view with buckets the task is read through.\nTask updates never move the task; use the task-bucket endpoint for that.",
                     "type": "integer"
                 },
                 "buckets": {
@@ -10282,6 +10309,14 @@ const docTemplate = `{
                 "deleted_at": {
                     "description": "A timestamp when this task was deleted. Soft-deleted tasks are kept for 30 days before they are removed permanently.\nomitzero keeps the field out of the JSON of regular tasks — it only ever appears on soft-deleted ones (the later trash listing).",
                     "type": "string"
+                },
+                "deleted_by": {
+                    "description": "Null for tasks soft-deleted before this was tracked.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/user.User"
+                        }
+                    ]
                 },
                 "description": {
                     "description": "The task description.",
@@ -10480,6 +10515,9 @@ const docTemplate = `{
                 },
                 "filter_include_nulls": {
                     "description": "If set to true, the result will also include null values",
+                    "type": "boolean"
+                },
+                "include_subprojects": {
                     "type": "boolean"
                 },
                 "order_by": {
@@ -10743,6 +10781,14 @@ const docTemplate = `{
                     "description": "Whether the member is an admin of the team. See the docs for more about what a team admin can do",
                     "type": "boolean"
                 },
+                "bot_owner": {
+                    "description": "The user who created this bot. Only set for bot users.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/user.User"
+                        }
+                    ]
+                },
                 "bot_owner_id": {
                     "description": "BotOwnerID is the ID of the owning (human) user if this user is a bot.\nA non-zero value means this user is a bot and cannot authenticate via password.",
                     "type": "integer"
@@ -10762,7 +10808,8 @@ const docTemplate = `{
                 },
                 "name": {
                     "description": "The full name of the user.",
-                    "type": "string"
+                    "type": "string",
+                    "maxLength": 250
                 },
                 "updated": {
                     "description": "A timestamp when this task was last updated. You cannot change this value.",
@@ -10872,7 +10919,8 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "name": {
-                    "type": "string"
+                    "type": "string",
+                    "maxLength": 250
                 },
                 "overdue_tasks_reminders_enabled": {
                     "type": "boolean"
@@ -10893,6 +10941,14 @@ const docTemplate = `{
         "models.UserWithPermission": {
             "type": "object",
             "properties": {
+                "bot_owner": {
+                    "description": "The user who created this bot. Only set for bot users.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/user.User"
+                        }
+                    ]
+                },
                 "bot_owner_id": {
                     "description": "BotOwnerID is the ID of the owning (human) user if this user is a bot.\nA non-zero value means this user is a bot and cannot authenticate via password.",
                     "type": "integer"
@@ -10912,7 +10968,8 @@ const docTemplate = `{
                 },
                 "name": {
                     "description": "The full name of the user.",
-                    "type": "string"
+                    "type": "string",
+                    "maxLength": 250
                 },
                 "permission": {
                     "$ref": "#/definitions/models.Permission"
@@ -10961,6 +11018,18 @@ const docTemplate = `{
                 "id": {
                     "description": "The generated ID of this webhook target",
                     "type": "integer"
+                },
+                "is_enabled": {
+                    "description": "Disabled webhooks do not deliver events.",
+                    "type": "boolean"
+                },
+                "owner": {
+                    "description": "The user whose access controls delivery.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/user.User"
+                        }
+                    ]
                 },
                 "project_id": {
                     "description": "The project ID of the project this webhook target belongs to",
@@ -11109,6 +11178,14 @@ const docTemplate = `{
                 "auth_provider": {
                     "type": "string"
                 },
+                "bot_owner": {
+                    "description": "The user who created this bot. Only set for bot users.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/user.User"
+                        }
+                    ]
+                },
                 "bot_owner_id": {
                     "description": "BotOwnerID is the ID of the owning (human) user if this user is a bot.\nA non-zero value means this user is a bot and cannot authenticate via password.",
                     "type": "integer"
@@ -11134,7 +11211,8 @@ const docTemplate = `{
                 },
                 "name": {
                     "description": "The full name of the user.",
-                    "type": "string"
+                    "type": "string",
+                    "maxLength": 250
                 },
                 "status": {
                     "$ref": "#/definitions/user.Status"
@@ -11182,7 +11260,24 @@ const docTemplate = `{
                 "imprint_url": {
                     "type": "string"
                 },
+                "links": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/shared.LegalLink"
+                    }
+                },
                 "privacy_policy_url": {
+                    "type": "string"
+                }
+            }
+        },
+        "shared.LegalLink": {
+            "type": "object",
+            "properties": {
+                "text": {
+                    "type": "string"
+                },
+                "url": {
                     "type": "string"
                 }
             }
@@ -11430,6 +11525,14 @@ const docTemplate = `{
         "user.User": {
             "type": "object",
             "properties": {
+                "bot_owner": {
+                    "description": "The user who created this bot. Only set for bot users.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/user.User"
+                        }
+                    ]
+                },
                 "bot_owner_id": {
                     "description": "BotOwnerID is the ID of the owning (human) user if this user is a bot.\nA non-zero value means this user is a bot and cannot authenticate via password.",
                     "type": "integer"
@@ -11449,7 +11552,8 @@ const docTemplate = `{
                 },
                 "name": {
                     "description": "The full name of the user.",
-                    "type": "string"
+                    "type": "string",
+                    "maxLength": 250
                 },
                 "updated": {
                     "description": "A timestamp when this task was last updated. You cannot change this value.",
@@ -11566,6 +11670,14 @@ const docTemplate = `{
                 "auth_provider": {
                     "type": "string"
                 },
+                "bot_owner": {
+                    "description": "The user who created this bot. Only set for bot users.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/user.User"
+                        }
+                    ]
+                },
                 "bot_owner_id": {
                     "description": "BotOwnerID is the ID of the owning (human) user if this user is a bot.\nA non-zero value means this user is a bot and cannot authenticate via password.",
                     "type": "integer"
@@ -11594,7 +11706,8 @@ const docTemplate = `{
                 },
                 "name": {
                     "description": "The full name of the user.",
-                    "type": "string"
+                    "type": "string",
+                    "maxLength": 250
                 },
                 "pending_email": {
                     "type": "string"
@@ -11620,6 +11733,7 @@ const docTemplate = `{
                 "code": {
                     "type": "integer"
                 },
+                "details": {},
                 "i18n_params": {
                     "description": "I18nParams carries Message's dynamic values, keyed by the client's translation placeholder names, so clients can localise the error.",
                     "type": "object",

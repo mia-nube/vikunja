@@ -26,6 +26,8 @@ import (
 	"code.vikunja.io/api/pkg/richtext"
 	"code.vikunja.io/api/pkg/user"
 	"code.vikunja.io/api/pkg/utils"
+
+	"github.com/asaskevich/govalidator"
 )
 
 // DateFormat is the caldav date format
@@ -63,13 +65,84 @@ type Todo struct {
 	Start       time.Time
 	End         time.Time
 	DueDate     time.Time
-	Duration    time.Duration
 	RepeatAfter int64
 	RepeatMode  models.TaskRepeatMode
 	Alarms      []Alarm
 
 	Created time.Time
 	Updated time.Time // last-mod
+}
+
+// TodoDates are shared with the time-range filter, so a query matches what clients see.
+type TodoDates struct {
+	Start     time.Time
+	End       time.Time
+	Due       time.Time
+	Completed time.Time
+	Created   time.Time
+	Repeats   bool
+}
+
+// Duration is how a VTODO carries the end: it has no DTEND, and DURATION excludes DUE.
+func (d TodoDates) Duration() time.Duration {
+	if d.Start.IsZero() || !d.Due.IsZero() || !d.End.After(d.Start) {
+		return 0
+	}
+	return d.End.Sub(d.Start)
+}
+
+func TaskDates(t *models.Task) TodoDates {
+	return todoDates(taskTodo(t))
+}
+
+func todoDates(t *Todo) TodoDates {
+	rendered := func(at time.Time) time.Time {
+		if at.Unix() > 0 {
+			return at
+		}
+		return time.Time{}
+	}
+	dates := TodoDates{
+		Start:   rendered(t.Start),
+		End:     rendered(t.End),
+		Due:     rendered(t.DueDate),
+		Created: rendered(t.Created),
+		Repeats: t.RepeatAfter > 0 || t.RepeatMode == models.TaskRepeatModeMonth,
+	}
+	// A reopened repeating task keeps done_at; a COMPLETED would have clients complete it again.
+	if t.Done {
+		dates.Completed = rendered(t.Completed)
+	}
+	return dates
+}
+
+// Overlaps is RFC 4791 §9.9's VTODO table; an end after the start stands in for DTSTART+DURATION.
+func (d TodoDates) Overlaps(start, end time.Time) bool {
+	if d.Repeats {
+		// Not expanded: a series matches every range ending after its first instance, a superset the client narrows down.
+		start = time.Time{}
+	}
+	atMost := func(a, b time.Time) bool { return !a.After(b) }
+	hasStart, hasDue := !d.Start.IsZero(), !d.Due.IsZero()
+	hasCompleted, hasCreated := !d.Completed.IsZero(), !d.Created.IsZero()
+
+	switch {
+	case d.Duration() > 0:
+		return atMost(start, d.End) && (end.After(d.Start) || atMost(d.End, end))
+	case hasStart && hasDue:
+		return (start.Before(d.Due) || atMost(start, d.Start)) && (end.After(d.Start) || atMost(d.Due, end))
+	case hasStart:
+		return atMost(start, d.Start) && end.After(d.Start)
+	case hasDue:
+		return start.Before(d.Due) && atMost(d.Due, end)
+	case hasCompleted && hasCreated:
+		return (atMost(start, d.Created) || atMost(start, d.Completed)) && (atMost(d.Created, end) || atMost(d.Completed, end))
+	case hasCompleted:
+		return atMost(start, d.Completed) && atMost(d.Completed, end)
+	case hasCreated:
+		return end.After(d.Created)
+	}
+	return true
 }
 
 // Alarm holds infos about an alarm from a caldav event
@@ -92,10 +165,9 @@ type Config struct {
 	Color  string
 }
 
-// getCaldavColor sanitizes color at the output boundary (non-hex chars
-// dropped) so upstream HexColor validation gaps cannot lead to iCal
-// property injection via CR/LF in a crafted color string.
-func getCaldavColor(color string) (caldavcolor string) {
+// AppleColor returns #RRGGBBFF, or "". Non-hex chars are dropped so a crafted
+// color cannot inject iCal properties via CR/LF.
+func AppleColor(color string) string {
 	color = strings.TrimPrefix(color, "#")
 
 	var b strings.Builder
@@ -110,7 +182,23 @@ func getCaldavColor(color string) (caldavcolor string) {
 		return ""
 	}
 
-	color = "#" + color + "FF"
+	return "#" + color + "FF"
+}
+
+// ParseAppleColor reads #RRGGBB or #RRGGBBAA as six hex digits.
+func ParseAppleColor(value string) (hex string, ok bool) {
+	hex = strings.TrimPrefix(strings.TrimSpace(value), "#")
+	if (len(hex) != 6 && len(hex) != 8) || !govalidator.IsHexadecimal(hex) {
+		return "", false
+	}
+	return hex[:6], true
+}
+
+func getCaldavColor(color string) (caldavcolor string) {
+	color = AppleColor(color)
+	if color == "" {
+		return ""
+	}
 
 	return `
 X-APPLE-CALENDAR-COLOR:` + color + `
@@ -153,35 +241,33 @@ func getRruleFromInterval(interval int64) (freq string, newInterval int64) {
 }
 
 // ParseTodos returns a caldav vcalendar string with todos.
-func ParseTodos(config *Config, todos []*Todo) (caldavtodos string) {
-	caldavtodos = `BEGIN:VCALENDAR
+func ParseTodos(config *Config, todos []*Todo) string {
+	var b strings.Builder
+	b.WriteString(`BEGIN:VCALENDAR
 VERSION:2.0
 X-PUBLISHED-TTL:PT4H
 X-WR-CALNAME:` + escapeICalText(config.Name) + `
-PRODID:-//` + config.ProdID + `//EN` + getCaldavColor(config.Color)
+PRODID:-//` + config.ProdID + `//EN` + getCaldavColor(config.Color))
 
 	for _, t := range todos {
 		if t.UID == "" {
 			t.UID = makeCalDavTimeFromTimeStamp(t.Timestamp) + utils.Sha256(t.Summary)
 		}
 
-		caldavtodos += `
+		b.WriteString(`
 BEGIN:VTODO
 UID:` + escapeICalText(t.UID) + `
 DTSTAMP:` + makeCalDavTimeFromTimeStamp(t.Timestamp) + `
-SUMMARY:` + escapeICalText(t.Summary) + getCaldavColor(t.Color)
+SUMMARY:` + escapeICalText(t.Summary) + getCaldavColor(t.Color))
 
-		if t.Start.Unix() > 0 {
-			caldavtodos += `
-DTSTART:` + makeCalDavTimeFromTimeStamp(t.Start)
-			if t.Duration != 0 && t.DueDate.Unix() == 0 {
-				caldavtodos += `
-DURATION:PT` + formatDuration(t.Duration)
-			}
+		dates := todoDates(t)
+		if !dates.Start.IsZero() {
+			b.WriteString(`
+DTSTART:` + makeCalDavTimeFromTimeStamp(dates.Start))
 		}
-		if t.End.Unix() > 0 {
-			caldavtodos += `
-DTEND:` + makeCalDavTimeFromTimeStamp(t.End)
+		if duration := dates.Duration(); duration > 0 {
+			b.WriteString(`
+DURATION:PT` + formatDuration(duration))
 		}
 		if t.Description != "" {
 			// CalDAV clients show plain text, so emit markdown. On the near-impossible
@@ -193,51 +279,49 @@ DTEND:` + makeCalDavTimeFromTimeStamp(t.End)
 				description = t.Description
 			}
 			if description != "" {
-				caldavtodos += `
-DESCRIPTION:` + escapeICalText(description)
+				b.WriteString(`
+DESCRIPTION:` + escapeICalText(description))
 			}
 		}
-		// Keyed on Done, not Completed: a reopened repeating task keeps its done_at, and reporting
-		// it as completed makes clients echo it back as done, rescheduling it on every sync.
+		if !dates.Completed.IsZero() {
+			b.WriteString(`
+COMPLETED:` + makeCalDavTimeFromTimeStamp(dates.Completed))
+		}
 		if t.Done {
-			if t.Completed.Unix() > 0 {
-				caldavtodos += `
-COMPLETED:` + makeCalDavTimeFromTimeStamp(t.Completed)
-			}
-			caldavtodos += `
-STATUS:COMPLETED`
+			b.WriteString(`
+STATUS:COMPLETED`)
 		} else {
-			caldavtodos += `
-STATUS:NEEDS-ACTION`
+			b.WriteString(`
+STATUS:NEEDS-ACTION`)
 		}
 		if t.Organizer != nil {
-			caldavtodos += `
-ORGANIZER;CN=:` + escapeICalText(t.Organizer.Username)
+			b.WriteString(`
+ORGANIZER;CN=:` + escapeICalText(t.Organizer.Username))
 		}
 
-		if t.DueDate.Unix() > 0 {
-			caldavtodos += `
-DUE:` + makeCalDavTimeFromTimeStamp(t.DueDate)
+		if !dates.Due.IsZero() {
+			b.WriteString(`
+DUE:` + makeCalDavTimeFromTimeStamp(dates.Due))
 		}
 
-		if t.Created.Unix() > 0 {
-			caldavtodos += `
-CREATED:` + makeCalDavTimeFromTimeStamp(t.Created)
+		if !dates.Created.IsZero() {
+			b.WriteString(`
+CREATED:` + makeCalDavTimeFromTimeStamp(dates.Created))
 		}
 
 		if t.Priority != 0 {
-			caldavtodos += `
-PRIORITY:` + strconv.Itoa(mapPriorityToCaldav(t.Priority))
+			b.WriteString(`
+PRIORITY:` + strconv.Itoa(mapPriorityToCaldav(t.Priority)))
 		}
 
-		if t.RepeatAfter > 0 || t.RepeatMode == models.TaskRepeatModeMonth {
+		if dates.Repeats {
 			if t.RepeatMode == models.TaskRepeatModeMonth {
-				caldavtodos += `
-RRULE:FREQ=MONTHLY;BYMONTHDAY=` + t.DueDate.Format("02") // Day of the month
+				b.WriteString(`
+RRULE:FREQ=MONTHLY;BYMONTHDAY=` + t.DueDate.Format("02")) // Day of the month
 			} else {
 				freq, interval := getRruleFromInterval(t.RepeatAfter)
-				caldavtodos += `
-RRULE:FREQ=` + freq + `;INTERVAL=` + strconv.FormatInt(interval, 10)
+				b.WriteString(`
+RRULE:FREQ=` + freq + `;INTERVAL=` + strconv.FormatInt(interval, 10))
 			}
 		}
 
@@ -246,90 +330,81 @@ RRULE:FREQ=` + freq + `;INTERVAL=` + strconv.FormatInt(interval, 10)
 			for i, c := range t.Categories {
 				escapedCategories[i] = escapeICalText(c)
 			}
-			caldavtodos += `
-CATEGORIES:` + strings.Join(escapedCategories, ",")
+			b.WriteString(`
+CATEGORIES:` + strings.Join(escapedCategories, ","))
 		}
 
-		caldavtodos += `
-LAST-MODIFIED:` + makeCalDavTimeFromTimeStamp(t.Updated)
-		caldavtodos += ParseAlarms(t.Alarms, t.Summary)
-		caldavtodos += ParseRelations(t.Relations)
-		caldavtodos += `
-END:VTODO`
+		b.WriteString(`
+LAST-MODIFIED:` + makeCalDavTimeFromTimeStamp(t.Updated))
+		writeAlarms(&b, t.Alarms, t.Summary)
+		writeRelations(&b, t.Relations)
+		b.WriteString(`
+END:VTODO`)
 	}
 
-	caldavtodos += `
-END:VCALENDAR` // Need a line break
+	b.WriteString(`
+END:VCALENDAR`) // Need a line break
 
-	return
+	return b.String()
 }
 
-func ParseAlarms(alarms []Alarm, taskDescription string) (caldavalarms string) {
+func writeAlarms(b *strings.Builder, alarms []Alarm, taskDescription string) {
+	escapedTaskDescription := escapeICalText(taskDescription)
 	for _, a := range alarms {
-		if a.Description == "" {
-			a.Description = taskDescription
+		description := escapedTaskDescription
+		if a.Description != "" {
+			description = escapeICalText(a.Description)
 		}
 
-		caldavalarms += `
-BEGIN:VALARM`
+		b.WriteString(`
+BEGIN:VALARM`)
 		switch a.RelativeTo {
 		case models.ReminderRelationStartDate:
-			caldavalarms += `
-TRIGGER;RELATED=START:` + makeCalDavDuration(a.Duration)
+			b.WriteString(`
+TRIGGER;RELATED=START:` + makeCalDavDuration(a.Duration))
 		case models.ReminderRelationEndDate, models.ReminderRelationDueDate:
-			caldavalarms += `
-TRIGGER;RELATED=END:` + makeCalDavDuration(a.Duration)
+			b.WriteString(`
+TRIGGER;RELATED=END:` + makeCalDavDuration(a.Duration))
 		default:
-			caldavalarms += `
-TRIGGER;VALUE=DATE-TIME:` + makeCalDavTimeFromTimeStamp(a.Time)
+			b.WriteString(`
+TRIGGER;VALUE=DATE-TIME:` + makeCalDavTimeFromTimeStamp(a.Time))
 		}
-		caldavalarms += `
+		b.WriteString(`
 ACTION:DISPLAY
-DESCRIPTION:` + escapeICalText(a.Description) + `
-END:VALARM`
+DESCRIPTION:`)
+		b.WriteString(description)
+		b.WriteString(`
+END:VALARM`)
 	}
-	return caldavalarms
 }
 
-func ParseRelations(relations []Relation) (caldavrelatedtos string) {
-
+func writeRelations(b *strings.Builder, relations []Relation) {
 	for _, r := range relations {
 		switch r.Type {
 		case models.RelationKindParenttask:
-			caldavrelatedtos += `
-RELATED-TO;RELTYPE=PARENT:`
+			b.WriteString(`
+RELATED-TO;RELTYPE=PARENT:`)
 		case models.RelationKindSubtask:
-			caldavrelatedtos += `
-RELATED-TO;RELTYPE=CHILD:`
-		case models.RelationKindUnknown:
-			continue
-		case models.RelationKindRelated:
-			continue
-		case models.RelationKindDuplicateOf:
-			continue
-		case models.RelationKindDuplicates:
-			continue
-		case models.RelationKindBlocking:
-			continue
-		case models.RelationKindBlocked:
-			continue
-		case models.RelationKindPreceeds:
-			continue
-		case models.RelationKindFollows:
-			continue
-		case models.RelationKindCopiedFrom:
-			continue
-		case models.RelationKindCopiedTo:
+			b.WriteString(`
+RELATED-TO;RELTYPE=CHILD:`)
+		case models.RelationKindUnknown,
+			models.RelationKindRelated,
+			models.RelationKindDuplicateOf,
+			models.RelationKindDuplicates,
+			models.RelationKindBlocking,
+			models.RelationKindBlocked,
+			models.RelationKindPreceeds,
+			models.RelationKindFollows,
+			models.RelationKindCopiedFrom,
+			models.RelationKindCopiedTo:
 			continue
 		default:
-			caldavrelatedtos += `
-RELATED-TO:`
+			b.WriteString(`
+RELATED-TO:`)
 		}
 
-		caldavrelatedtos += escapeICalText(r.UID)
+		b.WriteString(escapeICalText(r.UID))
 	}
-
-	return caldavrelatedtos
 }
 
 func makeCalDavTimeFromTimeStamp(ts time.Time) (caldavtime string) {

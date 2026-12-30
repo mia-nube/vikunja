@@ -17,16 +17,18 @@
 package models
 
 import (
+	"context"
 	"reflect"
 	"testing"
 
 	"code.vikunja.io/api/pkg/db"
+	"code.vikunja.io/api/pkg/events"
 	"code.vikunja.io/api/pkg/files"
+	"code.vikunja.io/api/pkg/license"
 	"code.vikunja.io/api/pkg/user"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"xorm.io/builder"
 	"xorm.io/xorm"
 )
 
@@ -81,6 +83,23 @@ func TestProject_CreateOrUpdate(t *testing.T) {
 				"project_view_id": kanbanView.ID,
 			}, false)
 		})
+		t.Run("background cannot be set", func(t *testing.T) {
+			db.LoadAndAssertFixtures(t)
+			s := db.NewSession()
+			defer s.Close()
+			project := Project{
+				Title:              "with background",
+				BackgroundFileID:   1,
+				BackgroundBlurHash: "LEHV6nWB2yk8pyo0adR*.7kCMdnj",
+			}
+			require.NoError(t, project.Create(s, usr))
+			require.NoError(t, s.Commit())
+			db.AssertExists(t, "projects", map[string]interface{}{
+				"id":                   project.ID,
+				"background_file_id":   0,
+				"background_blur_hash": "",
+			}, false)
+		})
 		t.Run("pseudo parent project id is rejected", func(t *testing.T) {
 			db.LoadAndAssertFixtures(t)
 			s := db.NewSession()
@@ -116,6 +135,23 @@ func TestProject_CreateOrUpdate(t *testing.T) {
 				"project_id": project.ID,
 				"permission": PermissionAdmin,
 			}, false)
+		})
+		t.Run("bot identifier collides with a project only its owner can access", func(t *testing.T) {
+			db.LoadAndAssertFixtures(t)
+			s := db.NewSession()
+			defer s.Close()
+
+			// Drop the bot's share so project 44 is reachable by owner 21 alone.
+			_, err := s.Table("users_projects").Where("user_id = ? AND project_id = ?", 23, 44).Delete()
+			require.NoError(t, err)
+			_, err = s.Table("projects").Where("id = ?", 44).Update(map[string]any{"identifier": "BOTOWN"})
+			require.NoError(t, err)
+
+			bot := &user.User{ID: 23, Username: "bot-owner-a-assistant", BotOwnerID: 21}
+			project := Project{Title: "bot-collision", Identifier: "BOTOWN"}
+			err = project.Create(s, bot)
+			require.Error(t, err)
+			assert.True(t, IsErrProjectIdentifierIsNotUnique(err))
 		})
 		t.Run("kanban view creates To-Do, doing, done buckets", func(t *testing.T) {
 			db.LoadAndAssertFixtures(t)
@@ -182,7 +218,7 @@ func TestProject_CreateOrUpdate(t *testing.T) {
 			require.Error(t, err)
 			assert.True(t, user.IsErrUserDoesNotExist(err))
 		})
-		t.Run("existing identifier", func(t *testing.T) {
+		t.Run("identifier of an own project", func(t *testing.T) {
 			db.LoadAndAssertFixtures(t)
 			s := db.NewSession()
 			defer s.Close()
@@ -194,6 +230,34 @@ func TestProject_CreateOrUpdate(t *testing.T) {
 			err := project.Create(s, usr)
 			require.Error(t, err)
 			assert.True(t, IsErrProjectIdentifierIsNotUnique(err))
+		})
+		t.Run("identifier of a shared project", func(t *testing.T) {
+			db.LoadAndAssertFixtures(t)
+			s := db.NewSession()
+			defer s.Close()
+			// Project 3 belongs to user 3 and is shared read-only with user 1
+			project := Project{
+				Title:      "test",
+				Identifier: "test3",
+			}
+			err := project.Create(s, usr)
+			require.Error(t, err)
+			assert.True(t, IsErrProjectIdentifierIsNotUnique(err))
+		})
+		t.Run("identifier of a project the user cannot access", func(t *testing.T) {
+			db.LoadAndAssertFixtures(t)
+			s := db.NewSession()
+			defer s.Close()
+			project := Project{
+				Title:      "test",
+				Identifier: "test2",
+			}
+			require.NoError(t, project.Create(s, usr))
+			require.NoError(t, s.Commit())
+			db.AssertExists(t, "projects", map[string]interface{}{
+				"id":         project.ID,
+				"identifier": "TEST2",
+			}, false)
 		})
 		t.Run("non ascii characters", func(t *testing.T) {
 			db.LoadAndAssertFixtures(t)
@@ -236,7 +300,7 @@ func TestProject_CreateOrUpdate(t *testing.T) {
 				"description": project.Description,
 			}, false)
 		})
-		t.Run("tiny position triggers recalculation which includes the project itself", func(t *testing.T) {
+		t.Run("tiny position respreads the writable siblings including the project itself", func(t *testing.T) {
 			db.LoadAndAssertFixtures(t)
 			s := db.NewSession()
 			defer s.Close()
@@ -250,21 +314,56 @@ func TestProject_CreateOrUpdate(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, s.Commit())
 
-			// Had the lowest position, so it lands in the first slot of the new range.
 			assert.Greater(t, project.Position, 0.1)
+			// 7: write via team, 10: write via user, 11: admin via user. Fixture positions equal their ids.
+			for _, id := range []int64{7, 10, 11} {
+				sibling, err := GetProjectSimpleByID(s, id)
+				require.NoError(t, err)
+				assert.NotEqual(t, float64(id), sibling.Position, "project %d was not respread", id)
+				assert.Greater(t, sibling.Position, project.Position)
+			}
+		})
+		t.Run("tiny position respreads a project an instance admin has no grant on", func(t *testing.T) {
+			db.LoadAndAssertFixtures(t)
+			license.SetForTests([]license.Feature{license.FeatureAdminPanel})
+			defer license.ResetForTests()
+			s := db.NewSession()
+			defer s.Close()
 
-			verifySession := db.NewSession()
-			defer verifySession.Close()
-			rootProjects := []*Project{}
-			require.NoError(t, verifySession.
-				Where(builder.Or(builder.Eq{"parent_project_id": 0}, builder.IsNull{"parent_project_id"})).
-				OrderBy("position asc, id asc").
-				Find(&rootProjects))
+			_, err := s.ID(int64(2)).Cols("is_admin").Update(&user.User{IsAdmin: true})
+			require.NoError(t, err)
+			admin := &user.User{ID: 2, IsAdmin: true}
 
-			require.NotEmpty(t, rootProjects)
-			assert.Equal(t, int64(1), rootProjects[0].ID)
-			for _, p := range rootProjects {
-				assert.Greater(t, p.Position, 0.1)
+			project := Project{
+				ID:       1,
+				Title:    "Test1",
+				Position: 0.00001,
+			}
+			require.NoError(t, project.Update(s, admin))
+			require.NoError(t, s.Commit())
+
+			assert.Greater(t, project.Position, 0.1)
+		})
+		t.Run("tiny position leaves projects the user cannot write untouched", func(t *testing.T) {
+			db.LoadAndAssertFixtures(t)
+			s := db.NewSession()
+			defer s.Close()
+
+			project := Project{
+				ID:       1,
+				Title:    "Test1",
+				Position: 0.00001,
+			}
+			require.NoError(t, project.Update(s, usr))
+			require.NoError(t, s.Commit())
+
+			for id, position := range map[int64]float64{
+				2: 2, // other user's, no access
+				3: 1, // read-only via user and team share
+				6: 6, // read-only via team share
+				9: 9, // read-only via user share
+			} {
+				db.AssertExists(t, "projects", map[string]interface{}{"id": id, "position": position}, false)
 			}
 		})
 		t.Run("nonexistent", func(t *testing.T) {
@@ -279,18 +378,66 @@ func TestProject_CreateOrUpdate(t *testing.T) {
 			require.Error(t, err)
 			assert.True(t, IsErrProjectDoesNotExist(err))
 		})
-		t.Run("existing identifier", func(t *testing.T) {
+		t.Run("identifier of another accessible project", func(t *testing.T) {
 			db.LoadAndAssertFixtures(t)
 			s := db.NewSession()
 			defer s.Close()
 			project := Project{
-				Title:       "test",
-				Description: "Lorem Ipsum",
-				Identifier:  "test1",
+				ID:         1,
+				Title:      "Test1",
+				Identifier: "test3",
 			}
-			err := project.Create(s, usr)
+			err := project.Update(s, usr)
 			require.Error(t, err)
 			assert.True(t, IsErrProjectIdentifierIsNotUnique(err))
+		})
+		t.Run("identifier of a project the user cannot access", func(t *testing.T) {
+			db.LoadAndAssertFixtures(t)
+			s := db.NewSession()
+			defer s.Close()
+			project := Project{
+				ID:         1,
+				Title:      "Test1",
+				Identifier: "test2",
+			}
+			require.NoError(t, project.Update(s, usr))
+			require.NoError(t, s.Commit())
+			db.AssertExists(t, "projects", map[string]interface{}{
+				"id":         1,
+				"identifier": "TEST2",
+			}, false)
+		})
+		t.Run("identifier only the owner can see elsewhere", func(t *testing.T) {
+			db.LoadAndAssertFixtures(t)
+			s := db.NewSession()
+			defer s.Close()
+			// User 1 is admin on project 11; its owner (user 6) also owns project 41, which user 1 cannot see
+			_, err := GetProjectSimpleByIdentifier(s, usr, "HIER1")
+			require.True(t, IsErrProjectDoesNotExist(err))
+
+			project := Project{
+				ID:         11,
+				Title:      "Test11",
+				Identifier: "hier1",
+			}
+			err = project.Update(s, usr)
+			require.Error(t, err)
+			assert.True(t, IsErrProjectIdentifierIsNotUnique(err))
+		})
+		t.Run("unchanged identifier that already collides", func(t *testing.T) {
+			db.LoadAndAssertFixtures(t)
+			s := db.NewSession()
+			defer s.Close()
+			// A later share can make two reachable projects collide; that must not lock the project
+			_, err := s.Table("projects").Where("id = ?", 1).Update(map[string]any{"identifier": "TEST3"})
+			require.NoError(t, err)
+
+			project := Project{
+				ID:         1,
+				Title:      "renamed",
+				Identifier: "TEST3",
+			}
+			require.NoError(t, project.Update(s, usr))
 		})
 		t.Run("change parent project", func(t *testing.T) {
 			t.Run("own", func(t *testing.T) {
@@ -631,17 +778,104 @@ func TestProject_CreateOrUpdate(t *testing.T) {
 }
 
 func TestProject_Delete(t *testing.T) {
-	t.Run("normal", func(t *testing.T) {
+	t.Run("moves the project and its sub-projects to the trash", func(t *testing.T) {
+		db.LoadAndAssertFixtures(t)
+		s := db.NewSession()
+		defer s.Close()
+
+		// Project hierarchy: 27 -> 12 -> 25 -> 26 (all owned by user 6)
+		require.NoError(t, (&Project{ID: 12}).Delete(s, &user.User{ID: 6}))
+		require.NoError(t, s.Commit())
+		events.DispatchPending(context.Background(), s)
+		events.AssertDispatched(t, &ProjectDeletedEvent{})
+
+		for _, id := range []int64{
+			12,
+			25,
+			26,
+		} {
+			db.AssertExists(t, "projects", map[string]interface{}{
+				"id":            id,
+				"deleted_by_id": 6,
+			}, false)
+			db.AssertMissing(t, "projects", map[string]interface{}{
+				"id":         id,
+				"deleted_at": nil,
+			})
+		}
+		db.AssertExists(t, "projects", map[string]interface{}{
+			"id":         27,
+			"deleted_at": nil,
+		}, false)
+		// Kept for the restore
+		db.AssertExists(t, "project_ancestors", map[string]interface{}{
+			"project_id":  26,
+			"ancestor_id": 12,
+		}, false)
+
+		s2 := db.NewSession()
+		defer s2.Close()
+		_, err := GetProjectSimpleByID(s2, 12)
+		assert.True(t, IsErrProjectDoesNotExist(err))
+	})
+	t.Run("keeps tasks and the project's data", func(t *testing.T) {
+		db.LoadAndAssertFixtures(t)
+		s := db.NewSession()
+		defer s.Close()
+
+		require.NoError(t, (&Project{ID: 1}).Delete(s, &user.User{ID: 1}))
+		require.NoError(t, s.Commit())
+
+		db.AssertExists(t, "tasks", map[string]interface{}{
+			"id":         1,
+			"deleted_at": nil,
+		}, false)
+		db.AssertExists(t, "project_views", map[string]interface{}{"project_id": 1}, false)
+		db.AssertExists(t, "project_task_counters", map[string]interface{}{"project_id": 1}, false)
+	})
+	t.Run("default project of the same user", func(t *testing.T) {
 		db.LoadAndAssertFixtures(t)
 		s := db.NewSession()
 		defer s.Close()
 		project := Project{
-			ID: 1,
+			ID: 4,
 		}
-		err := project.Delete(s, &user.User{ID: 1})
+		err := project.Delete(s, &user.User{ID: 3})
 		require.NoError(t, err)
-		err = s.Commit()
+		require.NoError(t, s.Commit())
+		db.AssertExists(t, "users", map[string]interface{}{
+			"id":                 3,
+			"default_project_id": 0,
+		}, false)
+	})
+	t.Run("default project of a different user", func(t *testing.T) {
+		db.LoadAndAssertFixtures(t)
+		s := db.NewSession()
+		defer s.Close()
+		project := Project{
+			ID: 4,
+		}
+		err := project.Delete(s, &user.User{ID: 2})
+		require.Error(t, err)
+		assert.True(t, IsErrCannotDeleteDefaultProject(err))
+	})
+}
+
+func TestHardDeleteProject(t *testing.T) {
+	hardDelete := func(t *testing.T, s *xorm.Session, id int64) {
+		project := &Project{}
+		has, err := s.Unscoped().ID(id).Get(project)
 		require.NoError(t, err)
+		require.True(t, has)
+		require.NoError(t, hardDeleteProject(s, project, nil))
+		require.NoError(t, s.Commit())
+	}
+
+	t.Run("normal", func(t *testing.T) {
+		db.LoadAndAssertFixtures(t)
+		s := db.NewSession()
+		defer s.Close()
+		hardDelete(t, s, 1)
 		db.AssertMissing(t, "projects", map[string]interface{}{
 			"id": 1,
 		})
@@ -652,6 +886,17 @@ func TestProject_Delete(t *testing.T) {
 		db.AssertMissing(t, "project_task_counters", map[string]interface{}{
 			"project_id": 1,
 		})
+		for _, id := range []int64{
+			1,
+			2,
+			4,
+		} {
+			db.AssertExists(t, "time_entries", map[string]interface{}{
+				"id":         id,
+				"task_id":    0,
+				"project_id": 0,
+			}, false)
+		}
 	})
 	t.Run("removes aliases owned by or targeting the project", func(t *testing.T) {
 		db.LoadAndAssertFixtures(t)
@@ -665,8 +910,7 @@ func TestProject_Delete(t *testing.T) {
 		)
 		require.NoError(t, err)
 
-		require.NoError(t, (&Project{ID: 1}).Delete(s, &user.User{ID: 1}))
-		require.NoError(t, s.Commit())
+		hardDelete(t, s, 1)
 
 		db.AssertMissing(t, "project_task_counters", map[string]interface{}{"project_id": 1})
 		db.AssertMissing(t, "task_index_aliases", map[string]interface{}{"project_id": 1})
@@ -682,43 +926,13 @@ func TestProject_Delete(t *testing.T) {
 		files.InitTestFileFixtures(t)
 		s := db.NewSession()
 		defer s.Close()
-		project := Project{
-			ID: 35,
-		}
-		err := project.Delete(s, &user.User{ID: 6})
-		require.NoError(t, err)
-		err = s.Commit()
-		require.NoError(t, err)
+		hardDelete(t, s, 35)
 		db.AssertMissing(t, "projects", map[string]interface{}{
 			"id": 35,
 		})
 		db.AssertMissing(t, "files", map[string]interface{}{
 			"id": 1,
 		})
-	})
-	t.Run("default project of the same user", func(t *testing.T) {
-		db.LoadAndAssertFixtures(t)
-		s := db.NewSession()
-		defer s.Close()
-		project := Project{
-			ID: 4,
-		}
-		err := project.Delete(s, &user.User{ID: 3})
-		require.NoError(t, err)
-		require.NoError(t, s.Commit())
-		db.AssertMissing(t, "projects", map[string]interface{}{"id": 4})
-		db.AssertExists(t, "users", map[string]interface{}{"id": 3, "default_project_id": 0}, false)
-	})
-	t.Run("default project of a different user", func(t *testing.T) {
-		db.LoadAndAssertFixtures(t)
-		s := db.NewSession()
-		defer s.Close()
-		project := Project{
-			ID: 4,
-		}
-		err := project.Delete(s, &user.User{ID: 2})
-		require.Error(t, err)
-		assert.True(t, IsErrCannotDeleteDefaultProject(err))
 	})
 	t.Run("deletes archived parent and its child atomically", func(t *testing.T) {
 		db.LoadAndAssertFixtures(t)
@@ -727,11 +941,7 @@ func TestProject_Delete(t *testing.T) {
 
 		// Project 22 is archived (is_archived=1), owned by user 1
 		// Project 21 is a child of 22 (parent_project_id=22)
-		project := Project{ID: 22}
-		err := project.Delete(s, &user.User{ID: 1})
-		require.NoError(t, err)
-		err = s.Commit()
-		require.NoError(t, err)
+		hardDelete(t, s, 22)
 
 		db.AssertMissing(t, "projects", map[string]interface{}{"id": 22})
 		db.AssertMissing(t, "projects", map[string]interface{}{"id": 21})
@@ -742,16 +952,35 @@ func TestProject_Delete(t *testing.T) {
 		defer s.Close()
 
 		// Project hierarchy: 27 -> 12 -> 25 -> 26 (all owned by user 6)
-		project := Project{ID: 27}
-		err := project.Delete(s, &user.User{ID: 6})
-		require.NoError(t, err)
-		err = s.Commit()
-		require.NoError(t, err)
+		hardDelete(t, s, 27)
 
 		db.AssertMissing(t, "projects", map[string]interface{}{"id": 27})
 		db.AssertMissing(t, "projects", map[string]interface{}{"id": 12})
 		db.AssertMissing(t, "projects", map[string]interface{}{"id": 25})
 		db.AssertMissing(t, "projects", map[string]interface{}{"id": 26})
+	})
+	t.Run("trashed project with its trashed child and their time entries", func(t *testing.T) {
+		db.LoadAndAssertFixtures(t)
+		s := db.NewSession()
+		defer s.Close()
+		hardDelete(t, s, 45)
+
+		db.AssertMissing(t, "projects", map[string]interface{}{"id": 45})
+		db.AssertMissing(t, "projects", map[string]interface{}{"id": 46})
+		db.AssertMissing(t, "tasks", map[string]interface{}{"id": 53})
+		db.AssertMissing(t, "tasks", map[string]interface{}{"id": 54})
+		db.AssertExists(t, "time_entries", map[string]interface{}{
+			"id":         5,
+			"user_id":    3,
+			"task_id":    0,
+			"project_id": 0,
+		}, false)
+		db.AssertExists(t, "time_entries", map[string]interface{}{
+			"id":         6,
+			"user_id":    3,
+			"task_id":    0,
+			"project_id": 0,
+		}, false)
 	})
 }
 
@@ -770,6 +999,27 @@ func TestProject_DeleteBackgroundFileIfExists(t *testing.T) {
 		require.NoError(t, err)
 		err = project.DeleteBackgroundFileIfExists(s)
 		require.NoError(t, err)
+	})
+	t.Run("removes the unsplash attribution", func(t *testing.T) {
+		db.LoadAndAssertFixtures(t)
+		files.InitTestFileFixtures(t)
+		s := db.NewSession()
+		defer s.Close()
+		photo := &UnsplashPhoto{
+			FileID:     1,
+			UnsplashID: "test",
+		}
+		require.NoError(t, photo.Save(s))
+		project := Project{
+			ID:               1,
+			BackgroundFileID: 1,
+		}
+		require.NoError(t, project.DeleteBackgroundFileIfExists(s))
+		require.NoError(t, s.Commit())
+
+		db.AssertMissing(t, "unsplash_photos", map[string]any{
+			"file_id": 1,
+		})
 	})
 	t.Run("project with invalid background", func(t *testing.T) {
 		db.LoadAndAssertFixtures(t)
@@ -925,6 +1175,38 @@ func TestProject_ReadAll(t *testing.T) {
 		// Sanity: a non-archived project owned by user 1 is still present in the filtered list.
 		assert.NotNil(t, findByID(withoutArchived, 1),
 			"non-archived project 1 must still be present when getArchived=false")
+	})
+	t.Run("pages are stable when positions tie", func(t *testing.T) {
+		// Sibling groups recalculated to the same size get identical positions.
+		// Without a tie-breaker MySQL and Postgres order tied rows differently
+		// per page, so some projects never show up.
+		db.LoadAndAssertFixtures(t)
+		s := db.NewSession()
+		defer s.Close()
+
+		_, err := s.Where("id > 0").Cols("position").Update(&Project{Position: 1})
+		require.NoError(t, err)
+
+		all, _, err := getAllProjectsForUser(s, 1, &projectOptions{getArchived: true})
+		require.NoError(t, err)
+		expected := make([]int64, 0, len(all))
+		for _, p := range all {
+			expected = append(expected, p.ID)
+		}
+
+		paged := []int64{}
+		for page := 1; ; page++ {
+			ps, _, err := getAllProjectsForUser(s, 1, &projectOptions{getArchived: true, page: page, perPage: 3})
+			require.NoError(t, err)
+			if len(ps) == 0 {
+				break
+			}
+			for _, p := range ps {
+				paged = append(paged, p.ID)
+			}
+		}
+
+		assert.ElementsMatch(t, expected, paged)
 	})
 }
 
@@ -1142,7 +1424,119 @@ func TestProject_ForeignDefaultDoesNotBlockOwner(t *testing.T) {
 		project := Project{ID: 1}
 		require.NoError(t, project.Delete(s, &user.User{ID: 1}))
 		require.NoError(t, s.Commit())
-		db.AssertMissing(t, "projects", map[string]interface{}{"id": 1})
+		db.AssertMissing(t, "projects", map[string]interface{}{
+			"id":         1,
+			"deleted_at": nil,
+		})
 		db.AssertExists(t, "users", map[string]interface{}{"id": 2, "default_project_id": 0}, false)
+	})
+}
+
+func TestProject_IsShared(t *testing.T) {
+	isShared := func(t *testing.T, projectID int64, doer *user.User) bool {
+		db.LoadAndAssertFixtures(t)
+		s := db.NewSession()
+		defer s.Close()
+
+		p, err := GetProjectSimpleByID(s, projectID)
+		require.NoError(t, err)
+		require.NoError(t, addProjectDetails(s, []*Project{p}, doer))
+		return p.IsShared
+	}
+	u1 := &user.User{ID: 1}
+	u6 := &user.User{ID: 6}
+
+	t.Run("direct user share", func(t *testing.T) {
+		assert.True(t, isShared(t, 9, u6))
+	})
+	t.Run("direct team share", func(t *testing.T) {
+		assert.True(t, isShared(t, 6, u6))
+	})
+	t.Run("inherited from parent", func(t *testing.T) {
+		assert.True(t, isShared(t, 42, u6))
+	})
+	t.Run("link share only", func(t *testing.T) {
+		assert.False(t, isShared(t, 1, u1))
+	})
+	t.Run("no shares", func(t *testing.T) {
+		assert.False(t, isShared(t, 24, u6))
+	})
+	t.Run("owned by someone else", func(t *testing.T) {
+		assert.True(t, isShared(t, 24, u1))
+	})
+	t.Run("batched over many projects", func(t *testing.T) {
+		db.LoadAndAssertFixtures(t)
+		s := db.NewSession()
+		defer s.Close()
+
+		projects := []*Project{}
+		require.NoError(t, s.In("id", []int64{6, 9, 24, 42}).OrderBy("id").Find(&projects))
+		require.NoError(t, addProjectDetails(s, projects, u6))
+		got := map[int64]bool{}
+		for _, p := range projects {
+			got[p.ID] = p.IsShared
+		}
+		assert.Equal(t, map[int64]bool{6: true, 9: true, 24: false, 42: true}, got)
+	})
+}
+
+func TestGetProjectSimpleByIdentifier(t *testing.T) {
+	usr := &user.User{ID: 1}
+
+	t.Run("own project, case-insensitive", func(t *testing.T) {
+		db.LoadAndAssertFixtures(t)
+		s := db.NewSession()
+		defer s.Close()
+
+		project, err := GetProjectSimpleByIdentifier(s, usr, "test1")
+		require.NoError(t, err)
+		assert.Equal(t, int64(1), project.ID)
+	})
+	t.Run("shared project", func(t *testing.T) {
+		db.LoadAndAssertFixtures(t)
+		s := db.NewSession()
+		defer s.Close()
+
+		project, err := GetProjectSimpleByIdentifier(s, usr, "TEST3")
+		require.NoError(t, err)
+		assert.Equal(t, int64(3), project.ID)
+	})
+	t.Run("skips an inaccessible project with the same identifier", func(t *testing.T) {
+		db.LoadAndAssertFixtures(t)
+		s := db.NewSession()
+		defer s.Close()
+
+		_, err := s.Table("projects").Where("id = ?", 21).Update(map[string]any{"identifier": "TEST2"})
+		require.NoError(t, err)
+
+		project, err := GetProjectSimpleByIdentifier(s, usr, "TEST2")
+		require.NoError(t, err)
+		assert.Equal(t, int64(21), project.ID)
+	})
+	t.Run("own project wins over a shared one", func(t *testing.T) {
+		db.LoadAndAssertFixtures(t)
+		s := db.NewSession()
+		defer s.Close()
+
+		// Project 21 is user 1's own, project 3 is shared and has the lower id
+		_, err := s.Table("projects").Where("id = ?", 21).Update(map[string]any{"identifier": "TEST3"})
+		require.NoError(t, err)
+
+		project, err := GetProjectSimpleByIdentifier(s, usr, "TEST3")
+		require.NoError(t, err)
+		assert.Equal(t, int64(21), project.ID)
+	})
+	t.Run("oldest wins among shared ones", func(t *testing.T) {
+		db.LoadAndAssertFixtures(t)
+		s := db.NewSession()
+		defer s.Close()
+
+		// Projects 3 and 9 are both shared with user 1
+		_, err := s.Table("projects").Where("id = ?", 9).Update(map[string]any{"identifier": "TEST3"})
+		require.NoError(t, err)
+
+		project, err := GetProjectSimpleByIdentifier(s, usr, "TEST3")
+		require.NoError(t, err)
+		assert.Equal(t, int64(3), project.ID)
 	})
 }

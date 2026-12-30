@@ -2,21 +2,6 @@
 
 let
   pkgs-unstable = import inputs.nixpkgs-unstable { system = pkgs.stdenv.system; };
-  # nixpkgs still ships golangci-lint 2.12.2 built with go 1.26, which refuses
-  # a go.mod targeting 1.27; drop when nixpkgs bumps to >= 2.13.0 on go 1.27
-  golangci-lint-go127 =
-    (pkgs-unstable.golangci-lint.override {
-      buildGo126Module = pkgs-unstable.buildGo127Module;
-    }).overrideAttrs (finalAttrs: prev: {
-      version = "2.13.0";
-      src = pkgs-unstable.fetchFromGitHub {
-        owner = "golangci";
-        repo = "golangci-lint";
-        tag = "v${finalAttrs.version}";
-        hash = "sha256-WWKvf1uQr8QK0Ja+EjN0YbLMX27N23HvyfFFKfjQ1gg=";
-      };
-      vendorHash = "sha256-thmkiCuE4FnVTIExfwN7xm6xioxz4C+tagvIsre/s5A=";
-    });
 in {
   # staticcheck 2026.1 tests panic when rebuilt with go 1.27; drop when nixpkgs ships a fixed release
   overlays = [
@@ -27,6 +12,36 @@ in {
   find node_modules/.pnpm/sass-embedded-linux-*/node_modules/sass-embedded-linux-*/dart-sass/src -name dart -print0 | xargs -I {} -0 patchelf --set-interpreter "$(<$NIX_CC/nix-support/dynamic-linker)" {}
   '';
 
+  tasks."factory:setup".exec = ''
+    set -euo pipefail
+    cd "$DEVENV_ROOT"
+
+    for module in . build veans; do
+      go -C "$module" mod download
+    done
+    mage build
+
+    mkdir -p .devenv/state/vikunja
+    if [ ! -e config.yml ]; then
+      cat > config.yml <<EOF
+    service:
+      rootpath: "."
+      publicurl: "http://localhost:4173"
+    database:
+      path: ".devenv/state/vikunja/vikunja.db"
+    files:
+      basepath: ".devenv/state/vikunja/files"
+    mailer:
+      enabled: true
+      host: "127.0.0.1"
+      port: 1025
+    EOF
+    fi
+
+    pnpm --dir desktop install --frozen-lockfile --prefer-offline
+    PUPPETEER_SKIP_DOWNLOAD=1 pnpm --dir frontend install --frozen-lockfile --prefer-offline
+  '';
+
 	packages = with pkgs-unstable; [
     # General tools
     git-cliff 
@@ -34,7 +49,7 @@ in {
     crowdin-cli
     nfpm
     # API tools
-    golangci-lint-go127 mage
+    golangci-lint mage
     # Desktop
     electron
     # Font processing tools
@@ -43,13 +58,13 @@ in {
     python3Packages.pip
     python3Packages.fonttools
     python3Packages.brotli
-    nodejs
+    nodejs_26
   ];
   
   languages = {
     javascript = {
       enable = true;
-      package = pkgs-unstable.nodejs-slim;
+      package = pkgs-unstable.nodejs-slim_26;
       pnpm = {
         enable = true;
         package = pkgs-unstable.pnpm;
@@ -67,6 +82,19 @@ in {
     enable = true;
     package = pkgs-unstable.mailpit;
   };
+
+  processes.api.exec = ''
+    cd "$DEVENV_ROOT" && mage build && exec ./vikunja
+  '';
+
+  processes.frontend.exec = ''
+    # Vite rejects unknown Host headers, e.g. from preview proxies
+    if [ -n "''${ZWEIG_PREVIEW_DOMAIN:-}" ]; then
+      export __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS=".$ZWEIG_PREVIEW_DOMAIN"
+    fi
+    export DEV_PROXY=http://127.0.0.1:3456
+    cd "$DEVENV_ROOT/frontend" && exec pnpm dev
+  '';
 
   env = {
     PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD = "1";

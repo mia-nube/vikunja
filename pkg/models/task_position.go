@@ -41,7 +41,7 @@ type TaskPosition struct {
 	// The ID of the task this position is for
 	TaskID int64 `xorm:"bigint not null index unique(task_view)" json:"task_id" param:"task" readOnly:"true" doc:"The numeric id of the task this position belongs to. Taken from the URL; ignored in the request body."`
 	// The project view this task is related to
-	ProjectViewID int64 `xorm:"bigint not null index unique(task_view) index(view_position)" json:"project_view_id" doc:"The id of the project view this position applies to. Positions are stored per view, so the same task has an independent position in each of its project's views."`
+	ProjectViewID int64 `xorm:"bigint not null index unique(task_view) index(view_position)" json:"project_view_id" doc:"The id of the project view this position applies to. Positions are stored per view, so the same task has an independent position in each of its project's views. A view of an ancestor project (except kanban) is accepted too, for tasks listed there through include_subprojects."`
 	// The position of the task - any task project can be sorted as usual by this parameter.
 	// When accessing tasks via kanban buckets, this is primarily used to sort them based on a range
 	// We're using a float64 here to make it possible to put any task within any two other tasks (by changing the number).
@@ -86,6 +86,20 @@ func (tp *TaskPosition) CanUpdate(s *xorm.Session, a web.Auth) (bool, error) {
 	return canRead, nil
 }
 
+func lockTaskInView(s *xorm.Session, a web.Auth, view *ProjectView, taskID int64) error {
+	if _, err := lockTaskForWrite(s, a, taskID); err != nil {
+		return err
+	}
+	fits, err := taskFitsView(s, a, view, taskID)
+	if err != nil {
+		return err
+	}
+	if !fits {
+		return ErrGenericForbidden{}
+	}
+	return nil
+}
+
 func taskFitsView(s *xorm.Session, a web.Auth, view *ProjectView, taskID int64) (bool, error) {
 	if filterID := GetSavedFilterIDFromProjectID(view.ProjectID); filterID > 0 {
 		return taskMatchesSavedFilterView(s, a, view, filterID, taskID)
@@ -95,7 +109,16 @@ func taskFitsView(s *xorm.Session, a web.Auth, view *ProjectView, taskID int64) 
 	if err != nil {
 		return false, err
 	}
-	return view.ProjectID == task.ProjectID, nil
+	if view.ProjectID == task.ProjectID {
+		return true, nil
+	}
+
+	// include_subprojects lists descendants' tasks in the parent's views, except kanban,
+	// where they have no bucket.
+	if view.ViewKind == ProjectViewKindKanban {
+		return false, nil
+	}
+	return s.Exist(&ProjectAncestor{AncestorID: view.ProjectID, ProjectID: task.ProjectID})
 }
 
 // Reuse fetch matching so relative dates use the saved filter owner's timezone.
@@ -347,6 +370,17 @@ func updateTaskPosition(s *xorm.Session, a web.Auth, tp *TaskPosition) (err erro
 // @Failure 500 {object} models.Message "Internal error"
 // @Router /tasks/{id}/position [post]
 func (tp *TaskPosition) Update(s *xorm.Session, a web.Auth) (err error) {
+	view, err := GetProjectViewByID(s, tp.ProjectViewID)
+	if err != nil {
+		return err
+	}
+	if err = lockViewsForPositionUpdate(s, []*ProjectView{view}); err != nil {
+		return err
+	}
+	if err = lockTaskInView(s, a, view, tp.TaskID); err != nil {
+		return err
+	}
+
 	err = updateTaskPosition(s, a, tp)
 	if err != nil {
 		return err
@@ -412,6 +446,18 @@ func RecalculateTaskPositions(s *xorm.Session, view *ProjectView, a web.Auth) (e
 		opts.projectIDs = append(opts.projectIDs, p.ID)
 	}
 
+	if view.ProjectID > 0 && view.ViewKind != ProjectViewKindKanban {
+		// Ignores access so the rows do not depend on who triggers the recalc.
+		descendantIDs, err := subtreeIDs(s, view.ProjectID, builder.And(
+			builder.Gt{"project_ancestors.depth": 0},
+			builder.IsNull{"projects.deleted_at"},
+		))
+		if err != nil {
+			return err
+		}
+		opts.projectIDs = append(opts.projectIDs, descendantIDs...)
+	}
+
 	dbSearcher := &dbTaskSearcher{
 		s: s,
 		a: a,
@@ -474,7 +520,8 @@ func getPositionsForView(s *xorm.Session, view *ProjectView) (positions []*TaskP
 	return
 }
 
-// AddPositionsToTasks fills Positions with each task's stored position in every view.
+// AddPositionsToTasks fills Positions with each task's stored position in every
+// view of its own project.
 func AddPositionsToTasks(s *xorm.Session, tasks []*Task) error {
 	taskMap := make(map[int64]*Task, len(tasks))
 	ids := make([]int64, 0, len(tasks))
@@ -489,7 +536,12 @@ func AddPositionsToTasks(s *xorm.Session, tasks []*Task) error {
 		return nil
 	}
 	positions := []*TaskPosition{}
-	err := s.In("task_id", ids).Find(&positions)
+	err := s.
+		Select("task_positions.*").
+		Join("INNER", "tasks", "tasks.id = task_positions.task_id").
+		Join("INNER", "project_views", "project_views.id = task_positions.project_view_id AND project_views.project_id = tasks.project_id").
+		In("task_positions.task_id", ids).
+		Find(&positions)
 	if err != nil {
 		return err
 	}
@@ -756,19 +808,19 @@ func DeleteOrphanedTaskPositions(s *xorm.Session, dryRun bool) (count int64, err
 	return s.Where(whereClause).Delete(&TaskPosition{})
 }
 
-// ensureTaskPositionsForSavedFilterView creates position rows for all tasks matching a saved
-// filter which don't have one in its view yet. This must run before the fetch query: healing
+// ensureTaskPositionsForView creates position rows in view for all tasks of projects matching
+// the filter which don't have one there yet. This must run before the fetch query: healing
 // afterwards means the query sorts fresh matches last (NULL position) and they jump to the top
 // on the next fetch once the position row exists.
-func ensureTaskPositionsForSavedFilterView(s *xorm.Session, a web.Auth, projects []*Project, view *ProjectView, opts *taskSearchOptions) (err error) {
+func ensureTaskPositionsForView(s *xorm.Session, a web.Auth, projects []*Project, view *ProjectView, opts *taskSearchOptions) (err error) {
 	if len(projects) == 0 {
 		return nil
 	}
 
-	// Parse a fresh copy of the filters because convertFiltersToDBFilterCond mutates the
-	// field names in place — reusing opts.parsedFilters would double-prefix them for the
-	// subsequent fetch query.
-	filterCond, joinTaskBuckets, err := parseFilterCond(opts.filter, opts.filterTimezone, opts.filterIncludeNulls)
+	// Cloned: converting rewrites the field names in place, which would break the fetch query.
+	filters := cloneTaskFilters(opts.parsedFilters)
+	joinTaskBuckets := hasBucketIDInParsedFilter(filters)
+	filterCond, err := convertFiltersToDBFilterCond(filters, opts.filterIncludeNulls)
 	if err != nil {
 		return err
 	}

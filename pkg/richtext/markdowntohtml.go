@@ -18,12 +18,16 @@ package richtext
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"strings"
+
+	"code.vikunja.io/api/pkg/web"
 
 	"github.com/yuin/goldmark/v2/extension"
 	"github.com/yuin/goldmark/v2/parser"
 	"github.com/yuin/goldmark/v2/renderer/html"
+	"github.com/yuin/goldmark/v2/util"
 	"xorm.io/xorm"
 )
 
@@ -31,8 +35,12 @@ import (
 // inert, so the only active markup is what goldmark emits. This is what stops
 // user-supplied markdown from smuggling in scripts.
 var (
-	gfmParser   = parser.New(parser.WithExtensions(extension.GFMParser))
-	gfmRenderer = html.New(html.WithExtensions(extension.GFMHTMLRenderer))
+	gfmParser = parser.New(
+		parser.WithExtensions(extension.NewGFMParser()),
+		// Right before goldmark's table transformer (priority 200).
+		parser.WithParagraphTransformers(util.Prioritized[parser.ParagraphTransformer](tableBudgetTransformer{}, 199)),
+	)
+	gfmRenderer = html.New(html.WithExtensions(extension.NewGFMHTMLRenderer()))
 
 	commonMarkParser   = parser.New()
 	commonMarkRenderer = html.New()
@@ -51,33 +59,51 @@ func CommonMarkToHTML(md []byte) (string, error) {
 // lists into TipTap's <ul data-type="taskList"> form. Mentions are left as literal
 // "@username" — see MarkdownToHTMLWithMentions to resolve them.
 func MarkdownToHTML(md string) (string, error) {
-	return markdownToHTML(md, nil)
+	return markdownToHTML(md, nil, nil, nil)
 }
+
+// MentionScope runs only when the text contains a mention candidate.
+type MentionScope func(s *xorm.Session) ([]int64, error)
+
+const MaxMarkdownBytes = 64 << 10
+
+var (
+	ErrMarkdownTooLarge = errors.New("markdown exceeds 64 KiB")
+	ErrInvalidMarkdown  = errors.New("markdown is too deeply nested")
+)
 
 // MarkdownToHTMLWithMentions is MarkdownToHTML plus mention resolution: "@username"
-// matching an existing user becomes a <mention-user> tag. Needs a session.
-func MarkdownToHTMLWithMentions(s *xorm.Session, md string) (string, error) {
-	return markdownToHTML(md, s)
+// matching an existing user in scope becomes a <mention-user> tag. Needs a session.
+func MarkdownToHTMLWithMentions(s *xorm.Session, viewer web.Auth, scope MentionScope, md string) (string, error) {
+	if len(md) > MaxMarkdownBytes {
+		return "", ErrMarkdownTooLarge
+	}
+	return markdownToHTML(md, s, viewer, scope)
 }
 
-func markdownToHTML(md string, s *xorm.Session) (string, error) {
+func markdownToHTML(md string, s *xorm.Session, viewer web.Auth, scope MentionScope) (string, error) {
 	var buf bytes.Buffer
 	source := []byte(md)
-	if err := gfmRenderer.Render(&buf, source, gfmParser.Parse(source)); err != nil {
+	pc := parser.NewContext()
+	doc := gfmParser.Parse(source, parser.WithContext(pc))
+	if tablesExceedBudget(pc) {
+		return "", ErrTooManyTableCells
+	}
+	if err := gfmRenderer.Render(&buf, source, doc); err != nil {
 		return "", fmt.Errorf("converting markdown to html: %w", err)
 	}
 
 	nodes, err := parseHTMLFragment(buf.Bytes())
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("%w: %w", ErrInvalidMarkdown, err)
 	}
 
 	for _, n := range nodes {
 		convertTaskListItems(n)
 	}
 
-	if s != nil {
-		if err := rebuildMentions(s, nodes); err != nil {
+	if s != nil && scope != nil {
+		if err := rebuildMentions(s, viewer, scope, nodes); err != nil {
 			return "", err
 		}
 	}

@@ -116,6 +116,14 @@ func TestFilterComplexityLimits(t *testing.T) {
 		assert.True(t, IsErrFilterTooComplex(err), "depth after a correctly terminated escaped-quote run must still be tracked")
 	})
 
+	t.Run("quotes inside comments do not hide nesting", func(t *testing.T) {
+		_, err := getTaskFiltersFromFilterString("// '\n"+parens(150)+"\n// '", "UTC")
+		require.Error(t, err)
+		var tooComplex *ErrFilterTooComplex
+		require.ErrorAs(t, err, &tooComplex)
+		assert.Equal(t, fmt.Sprintf("it exceeds the %d-level nesting limit", maxFilterDepth), tooComplex.Reason)
+	})
+
 	t.Run("unmatched closing parenthesis is rejected", func(t *testing.T) {
 		_, err := getTaskFiltersFromFilterString("done = true)", "UTC")
 		require.Error(t, err)
@@ -133,10 +141,10 @@ func TestIsErrInvalidFilterMatchesParseErrors(t *testing.T) {
 	_, err := getTaskFiltersFromFilterString("done = true &&", "UTC")
 	require.Error(t, err)
 	assert.True(t, IsErrInvalidFilterExpression(err), "the checker must match what the parse paths actually return")
-	assert.True(t, isErrInvalidFilter(err))
+	assert.True(t, IsErrInvalidFilter(err))
 
 	assert.True(t, IsErrFilterTooComplex(&ErrFilterTooComplex{Reason: "test"}))
-	assert.True(t, isErrInvalidFilter(&ErrFilterTooComplex{Reason: "test"}))
+	assert.True(t, IsErrInvalidFilter(&ErrFilterTooComplex{Reason: "test"}))
 }
 
 func TestMatchTasksToViewsOfFilterSkipsUnparsableFilter(t *testing.T) {

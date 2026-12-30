@@ -88,7 +88,7 @@ type User struct {
 	// The unique, numeric id of this user.
 	ID int64 `xorm:"bigint autoincr not null unique pk" json:"id" param:"bot" readOnly:"true" doc:"The unique, numeric id of this user."`
 	// The full name of the user.
-	Name string `xorm:"text null" json:"name" doc:"The full name of the user."`
+	Name string `xorm:"text null" json:"name" valid:"runelength(0|250)" maxLength:"250" doc:"The full name of the user."`
 	// The username of the user. Is always unique.
 	Username string `xorm:"varchar(250) not null unique" json:"username" valid:"length(1|250)" minLength:"1" maxLength:"250" doc:"The username of the user. Is always unique. For bot users it must start with the 'bot-' prefix."`
 	Password string `xorm:"varchar(250) null" json:"-"`
@@ -102,7 +102,7 @@ type User struct {
 	IsAdmin bool `xorm:"not null default false" json:"-"`
 
 	AvatarProvider string `xorm:"varchar(255) null" json:"-"`
-	AvatarFileID   int64  `xorm:"null" json:"-"`
+	AvatarFileID   int64  `xorm:"null index" json:"-"`
 
 	// Issuer and Subject contain the issuer and subject from the source the user authenticated with.
 	Issuer  string `xorm:"text null" json:"-"`
@@ -121,13 +121,16 @@ type User struct {
 	Language   string `xorm:"varchar(50) null" json:"-" valid:"language"`
 	Timezone   string `xorm:"varchar(255) null" json:"-"`
 
+	// The user who created this bot. Only set for bot users.
+	BotOwner *User `xorm:"-" json:"bot_owner,omitempty" readOnly:"true" doc:"The user who created this bot. Only set for bot users."`
+
 	DeletionScheduledAt      time.Time `xorm:"datetime null" json:"-"`
 	DeletionLastReminderSent time.Time `xorm:"datetime null" json:"-"`
 
 	FrontendSettings   interface{}    `xorm:"json null" json:"-"`
 	ExtraSettingsLinks map[string]any `xorm:"json null" json:"-"`
 
-	ExportFileID int64 `xorm:"bigint null" json:"-"`
+	ExportFileID int64 `xorm:"bigint null index" json:"-"`
 
 	// A timestamp when this task was created. You cannot change this value.
 	Created time.Time `xorm:"created not null" json:"created" readOnly:"true" doc:"A timestamp when this user was created. You cannot change this value."`
@@ -158,7 +161,12 @@ func (u *User) RouteForDB() int64 {
 	return u.ID
 }
 
-func (u *User) ShouldNotify(sessions ...*xorm.Session) (bool, error) {
+// deliveredToLockedAccount marks notifications a locked account needs to recover from the lock.
+type deliveredToLockedAccount interface {
+	deliveredToLockedAccount()
+}
+
+func (u *User) ShouldNotify(notification notifications.Notification, sessions ...*xorm.Session) (bool, error) {
 	if u.IsBot() {
 		return false, nil
 	}
@@ -170,6 +178,9 @@ func (u *User) ShouldNotify(sessions ...*xorm.Session) (bool, error) {
 		defer s.Close()
 	}
 	_, err := getUser(s, &User{ID: u.ID}, true)
+	if _, recovery := notification.(deliveredToLockedAccount); recovery && IsErrAccountLocked(err) {
+		return true, nil
+	}
 	if IsErrUserStatusError(err) {
 		return false, nil
 	}
@@ -272,6 +283,9 @@ func GetUserByID(s *xorm.Session, id int64) (user *User, err error) {
 	}
 
 	u := *raw
+	if err := AttachBotOwners(s, &u); err != nil {
+		return &User{}, err
+	}
 	return &u, finishLoadedUser(&u)
 }
 
@@ -367,7 +381,48 @@ func GetUsersByIDs(s *xorm.Session, userIDs []int64) (users map[int64]*User, err
 		copied := *u
 		users[id] = &copied
 	}
+
+	bots := make([]*User, 0, len(users))
+	for _, u := range users {
+		bots = append(bots, u)
+	}
+	if err := AttachBotOwners(s, bots...); err != nil {
+		return nil, err
+	}
 	return users, nil
+}
+
+// AttachBotOwners sets BotOwner on every bot in users, loading all owners in one query.
+// Owners skip the disabled/locked gate: a bot's activity stays visible after its owner is disabled.
+func AttachBotOwners(s *xorm.Session, users ...*User) error {
+	ownerIDs := make([]int64, 0, len(users))
+	for _, u := range users {
+		if u.IsBot() && u.BotOwner == nil {
+			ownerIDs = append(ownerIDs, u.BotOwnerID)
+		}
+	}
+	if len(ownerIDs) == 0 {
+		return nil
+	}
+
+	owners, err := db.RememberEach(s, ownerIDs, userMemoKey, func(missing []int64) (map[int64]*User, error) {
+		return GetUsersByCond(s, builder.In("id", missing))
+	})
+	if err != nil {
+		return err
+	}
+
+	copies := make(map[int64]*User, len(owners))
+	for id, o := range owners {
+		copied := *o
+		copies[id] = &copied
+	}
+	for _, u := range users {
+		if u.IsBot() && u.BotOwner == nil {
+			u.BotOwner = copies[u.BotOwnerID]
+		}
+	}
+	return nil
 }
 
 func GetUsersByCond(s *xorm.Session, cond builder.Cond) (users map[int64]*User, err error) {
@@ -415,7 +470,7 @@ func getUser(s *xorm.Session, user *User, withEmail bool) (userOut *User, err er
 
 func finishLoadedUser(u *User) error {
 	if u.OverdueTasksRemindersTime == "" {
-		u.OverdueTasksRemindersTime = "9:00"
+		u.OverdueTasksRemindersTime = "09:00"
 	}
 
 	if u.Status == StatusDisabled {
@@ -446,8 +501,11 @@ func getUserByUsernameOrEmail(s *xorm.Session, usernameOrEmail string) (u *User,
 }
 
 // CheckUserCredentials checks user credentials. The context carries request
-// metadata for the audit trail of failed attempts.
+// metadata for the audit trail of failed attempts. Rolls s back on a wrong password.
 func CheckUserCredentials(ctx context.Context, s *xorm.Session, u *Login) (*User, error) {
+	if !config.AuthLocalEnabled.GetBool() {
+		return nil, ErrWrongUsernameOrPassword{}
+	}
 	// Check if we have any credentials
 	if u.Password == "" || u.Username == "" {
 		return nil, ErrNoUsernamePassword{}
@@ -470,21 +528,12 @@ func CheckUserCredentials(ctx context.Context, s *xorm.Session, u *Login) (*User
 		return &User{}, ErrEmailNotConfirmed{UserID: user.ID}
 	}
 
-	// Check the users password
-	err = CheckUserPassword(user, u.Password)
-	if err != nil {
-		if IsErrWrongUsernameOrPassword(err) {
-			handleFailedPassword(ctx, user)
-		}
+	if err := CheckUserCanAuthenticate(user); err != nil {
+		_ = CheckUserPassword(user, u.Password)
+		return nil, err
+	}
+	if err := CheckUserPasswordCountingFailures(ctx, s, user, u.Password); err != nil {
 		return user, err
-	}
-
-	// After successful password verification, check if the account is disabled or locked
-	if user.Status == StatusDisabled {
-		return nil, &ErrAccountDisabled{UserID: user.ID}
-	}
-	if user.Status == StatusAccountLocked {
-		return nil, &ErrAccountLocked{UserID: user.ID}
 	}
 
 	return user, nil
@@ -494,9 +543,26 @@ func (u *User) IsLocalUser() bool {
 	return u.Issuer == IssuerLocal
 }
 
+// CheckUserPasswordCountingFailures is CheckUserPassword, but a wrong password
+// counts toward the account lockout. It rolls back s on a wrong password.
+func CheckUserPasswordCountingFailures(ctx context.Context, s *xorm.Session, user *User, password string) error {
+	err := CheckUserPassword(user, password)
+	if IsErrWrongUsernameOrPassword(err) {
+		// Rolled back first: a lockout needs its own write lock on SQLite.
+		_ = s.Rollback()
+		handleFailedPassword(ctx, user)
+	}
+	return err
+}
+
 func handleFailedPassword(ctx context.Context, user *User) {
 	if err := events.DispatchWithContext(ctx, &LoginFailedEvent{User: user}); err != nil {
 		log.Errorf("Could not dispatch login failed event: %s", err)
+	}
+
+	// Already locked or disabled: counting on would resend the lockout mail.
+	if user.Status != StatusActive {
+		return
 	}
 
 	key := user.GetFailedPasswordAttemptsKey()
@@ -511,23 +577,21 @@ func handleFailedPassword(ctx context.Context, user *User) {
 		log.Errorf("Could not get failed password attempts for user %d: %s", user.ID, err)
 		return
 	}
-	if attempts != 3 {
+	if attempts == 3 {
+		err = notifications.Notify(user, &FailedLoginAttemptNotification{
+			User: user,
+		})
+		if err != nil {
+			log.Errorf("Could not send invalid password mail to user: %s", err)
+		}
 		return
 	}
 
-	err = notifications.Notify(user, &FailedLoginAttemptNotification{
-		User: user,
-	})
-	if err != nil {
-		log.Errorf("Could not send invalid password mail to user: %s", err)
+	if attempts < maxFailedLoginAttempts {
 		return
 	}
 
-	err = keyvalue.Del(key)
-	if err != nil {
-		log.Errorf("Could not remove failed password attempts: %s", err)
-		return
-	}
+	lockAccount(user, key, &AccountLockedAfterInvalidPasswordNotification{User: user})
 }
 
 // CheckUserPassword checks and verifies a user's password. The user object needs to contain the hashed password from the database.
@@ -645,7 +709,6 @@ var baseUserUpdateColumns = [...]string{
 	"email",
 	"avatar_provider",
 	"avatar_file_id",
-	"status",
 	"name",
 	"email_reminders_enabled",
 	"discoverable_by_name",
@@ -679,6 +742,9 @@ func userUpdateColumns(s *xorm.Session, user, theUser *User, forceOverride bool)
 		// A direct change supersedes a pending one, the link already mailed out must not work anymore.
 		user.PendingEmail = ""
 		cols = append(cols, "pending_email")
+		if err := InvalidatePasswordResets(s, user); err != nil {
+			return nil, err
+		}
 		if err := removeTokens(s, user, TokenEmailConfirm); err != nil {
 			return nil, err
 		}
@@ -686,14 +752,21 @@ func userUpdateColumns(s *xorm.Session, user, theUser *User, forceOverride bool)
 
 	if forceOverride {
 		// forceOverride is set in paths where we should apply the FrontendSettings update.
-		user.FrontendSettings, err = premarshalFrontendSettings(user.FrontendSettings)
-		if err != nil {
-			return nil, err
-		}
 		cols = append(cols, "frontend_settings")
 	}
 
 	return cols, nil
+}
+
+// userUpdateRow marshals FrontendSettings into a copy so the caller keeps its decoded value.
+func userUpdateRow(user *User, forceOverride bool) (*User, error) {
+	row := *user
+	if !forceOverride {
+		return &row, nil
+	}
+	var err error
+	row.FrontendSettings, err = premarshalFrontendSettings(user.FrontendSettings)
+	return &row, err
 }
 
 // UpdateUser updates a user
@@ -769,10 +842,15 @@ func UpdateUser(s *xorm.Session, user *User, forceOverride bool) (updatedUser *U
 		return nil, err
 	}
 
+	row, err := userUpdateRow(user, forceOverride)
+	if err != nil {
+		return nil, err
+	}
+
 	_, err = s.
 		ID(user.ID).
 		Cols(updateCols...).
-		Update(user)
+		Update(row)
 	if err != nil {
 		return &User{}, err
 	}
@@ -783,6 +861,20 @@ func UpdateUser(s *xorm.Session, user *User, forceOverride bool) (updatedUser *U
 	}
 
 	return updatedUser, err
+}
+
+// setStatusIf moves the user from one status to another only if the row still
+// has the expected one, and reports whether it did.
+func (u *User) setStatusIf(s *xorm.Session, from, to Status) (changed bool, err error) {
+	n, err := s.
+		Where("id = ? AND status = ?", u.ID, from).
+		Cols("status").
+		Update(&User{Status: to})
+	if err != nil || n == 0 {
+		return false, err
+	}
+	u.Status = to
+	return true, InvalidateSessionAuthCacheOnCommit(s, u.ID)
 }
 
 func SetUserStatus(s *xorm.Session, user *User, status Status) (err error) {
@@ -842,17 +934,27 @@ func UpdateUserPassword(s *xorm.Session, user *User, newPassword string) (err er
 	if err != nil {
 		return err
 	}
-	theUser.Password = hashed
+	return savePassword(s, theUser, hashed)
+}
 
-	// Update it
-	_, err = s.
-		Where("id = ?", user.ID).
-		Update(&User{Password: hashed})
-	if err != nil {
+func savePassword(s *xorm.Session, u *User, hash string) error {
+	if err := InvalidatePasswordResets(s, u); err != nil {
 		return err
 	}
-
+	if err := removePendingTOTP(s, u.ID); err != nil {
+		return err
+	}
+	if u.PendingEmail != "" {
+		if err := removeTokens(s, u, TokenEmailConfirm); err != nil {
+			return err
+		}
+	}
+	_, err := s.Where("id = ?", u.ID).Cols("password", "pending_email").Update(&User{Password: hash})
 	return err
+}
+
+func InvalidatePasswordResets(s *xorm.Session, u *User) error {
+	return removeTokens(s, u, TokenPasswordReset)
 }
 
 // SetStatus sets a users status in the database
@@ -866,4 +968,15 @@ func (u *User) SetStatus(s *xorm.Session, status Status) (err error) {
 		return err
 	}
 	return InvalidateSessionAuthCacheOnCommit(s, u.ID)
+}
+
+func TruncateDisplayName(name string) string {
+	count := 0
+	for i := range name {
+		if count == 250 {
+			return name[:i]
+		}
+		count++
+	}
+	return name
 }

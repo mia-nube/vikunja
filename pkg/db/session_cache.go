@@ -39,6 +39,7 @@ type sessionCache struct {
 	mu     sync.Mutex
 	dirty  bool
 	values map[string]any
+	caller [1]uintptr
 }
 
 func (c *sessionCache) get(key string) (any, bool) {
@@ -60,6 +61,12 @@ func (c *sessionCache) set(key string, value any) {
 	c.values[key] = value
 }
 
+func (c *sessionCache) forget(key string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.values, key)
+}
+
 func (c *sessionCache) markDirty() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -68,12 +75,13 @@ func (c *sessionCache) markDirty() {
 }
 
 // Sessions created any other way never memoize.
-func attachSessionCache(s *xorm.Session) {
+func attachSessionCache(s *xorm.Session) *sessionCache {
 	c := &sessionCache{values: map[string]any{}}
 	key := weak.Make(s)
 	sessionCaches.Store(key, c)
 	runtime.AddCleanup(s, func(k weak.Pointer[xorm.Session]) { sessionCaches.Delete(k) }, key)
 	s.Context(context.WithValue(context.Background(), sessionCacheCtxKey, c))
+	return c
 }
 
 // SetSessionContext replaces the context of s while preserving its memo. Calling
@@ -94,7 +102,7 @@ func cacheForSession(s *xorm.Session) (*sessionCache, bool) {
 	return c.(*sessionCache), true
 }
 
-// For writes that bypass xorm entirely, which writeInvalidationHook never sees.
+// For writes that bypass xorm entirely, which sessionHook never sees.
 func invalidateAllSessionCaches() {
 	sessionCaches.Range(func(_, v any) bool {
 		v.(*sessionCache).markDirty()
@@ -124,6 +132,13 @@ func Remember[T any](s *xorm.Session, key string, fetch func() (T, error)) (T, e
 	}
 	c.set(key, value)
 	return value, nil
+}
+
+// Forget invalidates a memoized row after a locking read sees newer data.
+func Forget(s *xorm.Session, key string) {
+	if c, ok := cacheForSession(s); ok {
+		c.forget(key)
+	}
 }
 
 // RememberEach is Remember for id-keyed batch loads: memoized ids are served and fetch runs once
@@ -175,9 +190,11 @@ func RememberEach[T any](s *xorm.Session, ids []int64, key func(int64) string, f
 	return values, nil
 }
 
-type writeInvalidationHook struct{}
+type sessionHook struct {
+	pool *poolMonitor
+}
 
-func (writeInvalidationHook) BeforeProcess(c *contexts.ContextHook) (context.Context, error) {
+func (sessionHook) BeforeProcess(c *contexts.ContextHook) (context.Context, error) {
 	if isWriteStatement(c.SQL) {
 		if cache, ok := c.Ctx.Value(sessionCacheCtxKey).(*sessionCache); ok {
 			cache.markDirty()
@@ -186,7 +203,24 @@ func (writeInvalidationHook) BeforeProcess(c *contexts.ContextHook) (context.Con
 	return c.Ctx, nil
 }
 
-func (writeInvalidationHook) AfterProcess(*contexts.ContextHook) error { return nil }
+// XORM uses the original transaction context even after SetSessionContext or implicit rollback on Close.
+func (h sessionHook) AfterProcess(c *contexts.ContextHook) error {
+	switch c.SQL {
+	case "BEGIN TRANSACTION", "COMMIT", "ROLLBACK":
+		cache, ok := c.Ctx.Value(sessionCacheCtxKey).(*sessionCache)
+		if !ok {
+			return nil
+		}
+		if c.SQL == "BEGIN TRANSACTION" {
+			if c.Err == nil {
+				h.pool.begin(cache)
+			}
+		} else {
+			h.pool.end(cache)
+		}
+	}
+	return nil
+}
 
 func isWordByte(b byte) bool {
 	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '_'

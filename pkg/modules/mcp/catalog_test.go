@@ -29,7 +29,7 @@ func TestCatalogActions(t *testing.T) {
 	m := newTestModule(t)
 	m.authorize = func(_ *models.APIToken, path, _ string) bool { return path == "/api/v2/things/:id" }
 	var catalog []*tool
-	for _, tl := range m.order {
+	for _, tl := range m.tools().order {
 		if !tl.typed && m.authorized(tl, nil) {
 			catalog = append(catalog, tl)
 		}
@@ -58,12 +58,12 @@ func TestCatalogTools_RejectsUnknownArguments(t *testing.T) {
 		Version: "1",
 	}, nil)
 	var catalog []*tool
-	for _, tl := range m.order {
+	for _, tl := range m.tools().order {
 		if !tl.typed {
 			catalog = append(catalog, tl)
 		}
 	}
-	m.installCatalogTools(srv, catalog)
+	m.installCatalogTools(srv, catalog, nil)
 	clientTransport, serverTransport := sdk.NewInMemoryTransports()
 	ss, err := srv.Connect(ctx, serverTransport, nil)
 	require.NoError(t, err)
@@ -82,4 +82,45 @@ func TestCatalogTools_RejectsUnknownArguments(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, result.IsError)
 	assert.Contains(t, result.Content[0].(*sdk.TextContent).Text, "invalid arguments for find_action")
+}
+
+func TestCatalogTools_EmptyResultHasHint(t *testing.T) {
+	m, ctx := newTestCaller(t)
+	srv := sdk.NewServer(&sdk.Implementation{
+		Name:    "test",
+		Version: "1",
+	}, nil)
+	var catalog []*tool
+	for _, tl := range m.tools().order {
+		if !tl.typed {
+			catalog = append(catalog, tl)
+		}
+	}
+	m.installCatalogTools(srv, catalog, nil)
+	clientTransport, serverTransport := sdk.NewInMemoryTransports()
+	ss, err := srv.Connect(ctx, serverTransport, nil)
+	require.NoError(t, err)
+	defer ss.Close()
+	client := sdk.NewClient(&sdk.Implementation{
+		Name:    "test-client",
+		Version: "1",
+	}, nil)
+	cs, err := client.Connect(ctx, clientTransport, nil)
+	require.NoError(t, err)
+	defer cs.Close()
+
+	miss, err := cs.CallTool(ctx, &sdk.CallToolParams{
+		Name:      "find_action",
+		Arguments: map[string]any{"resource": "thing"},
+	})
+	require.NoError(t, err)
+	assert.False(t, miss.IsError)
+	assert.Contains(t, miss.Content[0].(*sdk.TextContent).Text, `"hint":"No action matched.`)
+
+	hit, err := cs.CallTool(ctx, &sdk.CallToolParams{
+		Name:      "find_action",
+		Arguments: map[string]any{"resource": "things"},
+	})
+	require.NoError(t, err)
+	assert.NotContains(t, hit.Content[0].(*sdk.TextContent).Text, "hint")
 }

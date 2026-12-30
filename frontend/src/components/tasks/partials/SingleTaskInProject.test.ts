@@ -1,10 +1,12 @@
 import {describe, it, expect, vi, beforeEach} from 'vitest'
-import {shallowMount, flushPromises} from '@vue/test-utils'
+import {ref} from 'vue'
+import {mount, shallowMount, flushPromises} from '@vue/test-utils'
 import {createPinia, setActivePinia} from 'pinia'
 import {createRouter, createMemoryHistory} from 'vue-router'
 import {QueryClient, VueQueryPlugin} from '@tanstack/vue-query'
 
 import type {Task as ITask} from '@/client/generated'
+import type {TaskResponse} from '@/client/queries/tasks'
 
 const sdk = vi.hoisted(() => ({
 	patchTasksRead: vi.fn(),
@@ -21,6 +23,7 @@ vi.mock('vue-i18n', async importOriginal => ({
 }))
 
 import SingleTaskInProject from './SingleTaskInProject.vue'
+import {useTaskSelection} from '@/composables/useTaskSelection'
 
 const theTask = {id: 7, project_id: 1, title: 'Water the plants', done: true, is_favorite: false} as ITask
 
@@ -30,21 +33,33 @@ function deferred() {
 	return {promise, resolve}
 }
 
-function mountRow() {
-	const router = createRouter({
+function createTestRouter() {
+	return createRouter({
 		history: createMemoryHistory(),
 		routes: [
 			{path: '/tasks/:id', name: 'task.detail', component: {render: () => null}},
 			{path: '/projects/:projectId', name: 'project.index', component: {render: () => null}},
 		],
 	})
+}
+
+function globalOptions(router = createTestRouter()) {
+	return {
+		plugins: [
+			createPinia(),
+			router,
+			[VueQueryPlugin, {queryClient: new QueryClient({defaultOptions: {queries: {retry: false}}})}],
+		] as never[],
+		directives: {tooltip: {}},
+		mocks: {$t: (key: string) => key},
+		stubs: {TaskGlanceTooltip: true, CommentCount: true, ChecklistSummary: true, FancyCheckbox: true},
+	}
+}
+
+function mountRow() {
 	return shallowMount(SingleTaskInProject, {
 		props: {theTask},
-		global: {
-			plugins: [createPinia(), router, [VueQueryPlugin, {queryClient: new QueryClient({defaultOptions: {queries: {retry: false}}})}]],
-			directives: {tooltip: {}},
-			mocks: {$t: (key: string) => key},
-		},
+		global: globalOptions(),
 	})
 }
 
@@ -88,5 +103,68 @@ describe('SingleTaskInProject', () => {
 		await flushPromises()
 
 		expect(wrapper.get('.task').classes()).not.toContain('is-loading')
+	})
+
+	describe('selection clicks', () => {
+		async function mountSelectable(selection: ReturnType<typeof useTaskSelection>) {
+			const router = createTestRouter()
+			await router.push('/projects/1')
+			const global = globalOptions(router)
+			const wrapper = mount(SingleTaskInProject, {
+				props: {theTask, selection},
+				global: {
+					...global,
+					stubs: {
+						...global.stubs,
+						TaskGlanceTooltip: {template: '<slot />'},
+					},
+				},
+			})
+			return {wrapper, router}
+		}
+
+		it('opens the task on a plain click', async () => {
+			const selection = useTaskSelection(ref([theTask as TaskResponse]))
+			const {wrapper, router} = await mountSelectable(selection)
+
+			await wrapper.get('.task').trigger('click')
+			await flushPromises()
+
+			expect(selection.hasSelection.value).toBe(false)
+			expect(router.currentRoute.value.name).toBe('task.detail')
+		})
+
+		it('opens the task on ctrl-click when the row is not selectable', async () => {
+			const {wrapper, router} = await mountSelectable(useTaskSelection(ref([])))
+
+			await wrapper.get('.task').trigger('click', {ctrlKey: true})
+			await flushPromises()
+
+			expect(router.currentRoute.value.name).toBe('task.detail')
+		})
+	})
+
+	it('renders the nested subtasks it is given', () => {
+		const task = (id: number) => ({
+			id,
+			project_id: 1,
+			title: `Task ${id}`,
+			done: false,
+			is_favorite: false,
+		}) as TaskResponse
+		const wrapper = mount(SingleTaskInProject, {
+			props: {
+				theTask: task(1),
+				subtasks: [
+					{task: task(2), subtasks: [{task: task(3), subtasks: []}]},
+					{task: task(4), subtasks: []},
+				],
+			},
+			global: globalOptions(),
+		})
+
+		const idsOf = (selector: string) => wrapper.findAll(selector).map(el => Number(el.attributes('data-task-id')))
+		expect(idsOf('[data-task-id]')).toEqual([1, 2, 3, 4])
+		expect(idsOf('.subtask-nested .subtask-nested')).toEqual([3])
 	})
 })

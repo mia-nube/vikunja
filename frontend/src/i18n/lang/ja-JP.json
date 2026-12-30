@@ -52,6 +52,7 @@
 		"loading": "Vikunjaを読み込み中…",
 		"errorOccured": "エラーが発生しました:",
 		"checkApiUrl": "API URLをご確認ください",
+		"rateLimited": "サーバーへのリクエストが多すぎます。少し待ってからページを再読み込みしてください。",
 		"noApiUrlConfigured": "API URLが設定されていません。以下の項目を設定してください:"
 	},
 	"offline": {
@@ -66,6 +67,7 @@
 			"email": "メールアドレス",
 			"emailPlaceholder": "例: frederic{'@'}vikunja.io",
 			"password": "パスワード",
+			"passwordPlaceholder": "パスワード",
 			"forgotPassword": "パスワードをお忘れですか？",
 			"resetPassword": "パスワードの再設定",
 			"resetPasswordAction": "パスワード再設定リンクの送信",
@@ -103,7 +105,11 @@
 			"remember": "ログインしたままにする",
 			"registrationDisabled": "新規登録は無効化されています。",
 			"passwordResetTokenMissing": "パスワードリセットトークンがありません。",
-			"registrationFailed": "登録中にエラーが発生しました。入力内容を確認して、もう一度お試しください。"
+			"registrationFailed": "登録中にエラーが発生しました。入力内容を確認して、もう一度お試しください。",
+			"registrationConfirmEmail": "アカウントが作成されました! ログインする前に受信トレイを確認し、確認メールのリンクをクリックしてください。",
+			"inviteInvalid": "この招待リンクは無効か、有効期限が切れています。",
+			"inviteLoadFailed": "招待を読み込めませんでした。もう一度やり直してください。",
+			"inviteTeams": "参加するチーム: {teams}"
 		},
 		"settings": {
 			"bots": {
@@ -111,8 +117,11 @@
 				"description": "ボットユーザーは、あなたが所有する API 専用のユーザーです。プロジェクトに追加したり、タスクを割り当てたり、API トークンで認証したりできます。対話的にログインすることはできません。",
 				"namePlaceholder": "マイアシスタント",
 				"create": "ボットを作成",
+				"createSuccess": "ボット「{username}」が作成されました。",
 				"enable": "有効にする",
+				"tokensInactive": "無効なBotのAPIトークンは使えません。Botがトークンを作成または使用できるようにします。",
 				"badge": "ボット",
+				"badgeOwner": "{user} が作成したBot",
 				"delete": {
 					"header": "このボットユーザーを削除",
 					"text1": "ボットユーザー「{username}」を削除してもよろしいですか？",
@@ -127,6 +136,14 @@
 			"passwordUpdateSuccess": "パスワードは正常に更新されました。",
 			"updateEmailTitle": "メールアドレスの更新",
 			"updateEmailNew": "新しいメールアドレス",
+			"updateEmailSuccess": "メールアドレスが更新されました。",
+			"updateEmailPending": "新しいメールアドレス {email} の確認を待っています。送信されたリンクをクリックするまで、現在のメールアドレスが引き続き使われます。",
+			"updateEmailPendingSuccess": "新しいメールアドレスに確認リンクを送信しました。確認が完了するまで、現在のメールアドレスが引き続き使われます。",
+			"updateEmailResend": "確認メールを再送",
+			"updateEmailResendSuccess": "新しい確認リンクを送りました。",
+			"updateEmailCancel": "変更をキャンセル",
+			"updateEmailCancelSuccess": "メールアドレスの変更をキャンセルしました。",
+			"updateEmailConfirmed": "新しいメールアドレスの確認が完了しました。",
 			"general": {
 				"title": "一般設定",
 				"name": "名前",
@@ -203,6 +220,12 @@
 				"disable": "2要素認証の無効化",
 				"confirmSuccess": "2要素認証を有効化しました！",
 				"disableSuccess": "2要素認証は無効化されました。"
+			},
+			"linkedAccounts": {
+				"title": "連携済みアカウント",
+				"description": "パスワードに加えて、Idプロバイダーのアカウントを連携してログインできます。",
+				"unlink": "連携解除",
+				"unlinkHeader": "{provider} との連携を解除"
 			},
 			"caldav": {
 				"title": "CalDAV",
@@ -378,13 +401,7 @@
 		},
 		"delete": {
 			"title": "「{project}」の削除",
-			"header": "プロジェクトの削除",
-			"text1": "このプロジェクトを削除して本当によろしいですか？",
-			"text2": "このプロジェクトに含まれるタスクはすべて削除されます。この操作は元に戻せません。",
-			"success": "プロジェクトは正常に削除されました。",
-			"tasksToDelete": "約{count}件のタスクが抹消されます。",
-			"tasksAndChildProjectsToDelete": "これにより、約 {tasks} 件のタスクと {projects} 個のプロジェクトを削除します。",
-			"noTasksToDelete": "このプロジェクトにはタスクが含まれていないので問題なく削除できます。"
+			"header": "プロジェクトの削除"
 		},
 		"duplicate": {
 			"title": "プロジェクトの複製",
@@ -771,7 +788,6 @@
 		"custom": "カスタム",
 		"id": "ID",
 		"created": "作成日時",
-		"createdBy": "{0} によって作成",
 		"actions": "アクション",
 		"cannotBeUndone": "この操作は元に戻せません！",
 		"avatarOfUser": "{user} のプロフィール画像",
@@ -959,7 +975,6 @@
 			"updated": "{0}に更新",
 			"doneAt": "完了 {0}",
 			"updateSuccess": "タスクは正常に保存されました。",
-			"deleteSuccess": "タスクは正常に削除されました。",
 			"duplicateSuccess": "タスクは正常に複製されました。",
 			"noBucket": "バケットなし",
 			"bucketChangedSuccess": "タスクのバケットを変更しました。",
@@ -970,32 +985,10 @@
 			"title": "タスクの詳細",
 			"markAsDone": "「{task}」を完了にする",
 			"scrollToBottom": "一番下まで移動",
-			"organization": "組織",
-			"management": "管理",
-			"dateAndTime": "日付と時刻",
-			"delete": {
-				"header": "タスクの削除",
-				"text1": "このタスクを削除して本当によろしいですか？",
-				"text2": "このタスクに含まれるすべての添付ファイル、リマインダー、関連付けは削除されます。この操作は元に戻せません。"
-			},
 			"actions": {
-				"assign": "担当者の割り当て",
-				"label": "ラベルの追加",
-				"priority": "優先度の設定",
-				"dueDate": "期日の設定",
-				"startDate": "開始日の設定",
-				"endDate": "終了日の設定",
-				"reminders": "リマインダーの設定",
-				"repeatAfter": "繰り返し間隔の設定",
-				"percentDone": "進捗状況の設定",
-				"attachments": "添付ファイルの追加",
-				"relatedTasks": "関連タスクの追加",
 				"moveProject": "移動",
 				"duplicate": "複製",
-				"color": "色の設定",
-				"delete": "削除",
-				"favorite": "お気に入りに追加",
-				"unfavorite": "お気に入りから削除"
+				"delete": "削除"
 			}
 		},
 		"attributes": {
@@ -1141,9 +1134,6 @@
 			"dateAndTime": "日付と時刻"
 		},
 		"repeat": {
-			"everyDay": "毎日",
-			"everyWeek": "毎週",
-			"every30d": "30日ごと",
 			"mode": "繰り返しモード",
 			"monthly": "毎月",
 			"fromCurrentDate": "完了からの間隔",
@@ -1293,10 +1283,6 @@
 			"shrinkTaskRight": "タスク終了日を早める"
 		}
 	},
-	"update": {
-		"available": "アップデートがあります！",
-		"do": "アップデート"
-	},
 	"menu": {
 		"edit": "編集",
 		"archive": "アーカイブ",
@@ -1336,7 +1322,6 @@
 		"notLoggedIn": "まずVikunja本体のウィンドウにログインしてください。",
 		"commands": "コマンド",
 		"placeholder": "コマンドまたはキーワードを入力…",
-		"hint": "{project} を使うとプロジェクトを検索対象にできます。{project} または {label} (ラベル) を検索条件と組み合わせて使うとプロジェクト内のタスクやラベルの付いたタスクを検索できます。{assignee} を使うとチームを検索対象にできます。",
 		"tasks": "タスク",
 		"projects": "プロジェクト",
 		"teams": "チーム",

@@ -21,17 +21,16 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"math"
 	"strconv"
+	"sync"
 	"time"
 
 	"code.vikunja.io/api/pkg/config"
 	"code.vikunja.io/api/pkg/db"
 	"code.vikunja.io/api/pkg/events"
 	"code.vikunja.io/api/pkg/log"
-
 	"code.vikunja.io/api/pkg/web"
-	"github.com/c2h5oh/datasize"
+
 	"github.com/gabriel-vasile/mimetype"
 	"xorm.io/xorm"
 )
@@ -160,14 +159,7 @@ func CreateWithMimeAndSession(s *xorm.Session, f io.ReadSeeker, realname string,
 	}
 
 	if checkFileSizeLimit {
-		// Overflow-safe: exabyte-range configs would wrap uint64.
-		maxMB := config.GetMaxFileSizeInMBytes()
-		var maxBytes uint64
-		if maxMB > math.MaxUint64/uint64(datasize.MB) {
-			maxBytes = math.MaxUint64
-		} else {
-			maxBytes = maxMB * uint64(datasize.MB)
-		}
+		maxBytes := config.GetMaxFileSizeInBytes()
 		if measured > maxBytes {
 			return nil, ErrFileIsTooLarge{Size: measured}
 		}
@@ -213,10 +205,36 @@ func (f *File) Delete(s *xorm.Session) error {
 	return f.removeBlob()
 }
 
+// Added by mia·nube on 2026-12-30: files whose removal CollectRemovals holds back, by session.
+var collectedRemovals sync.Map
+
+// CollectRemovals makes DeleteOnCommit on s hold the stored files back until
+// remove is called. DeleteOnCommit alone can only log a failed removal, because
+// the row is gone for good by then; remove returns it while the caller can still
+// roll back. Call it as the last step before the commit, and stop in any case.
+func CollectRemovals(s *xorm.Session) (remove func() error, stop func()) {
+	held := &[]*File{}
+	collectedRemovals.Store(s, held)
+	remove = func() error {
+		for _, f := range *held {
+			if err := f.removeBlob(); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	return remove, func() { collectedRemovals.Delete(s) }
+}
+
 // The blob goes in events.DispatchPending(s), so a rolled back session keeps it.
 func (f *File) DeleteOnCommit(s *xorm.Session) error {
 	if err := f.deleteRow(s); err != nil {
 		return err
+	}
+	if held, collecting := collectedRemovals.Load(s); collecting {
+		files := held.(*[]*File)
+		*files = append(*files, f)
+		return nil
 	}
 	events.OnCommit(s, f.removeBlob)
 	return nil

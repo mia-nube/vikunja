@@ -105,6 +105,32 @@ func TestHumaTask(t *testing.T) {
 			require.Error(t, err)
 			assertHandlerErrorCode(t, err, models.ErrorCodeGenericForbidden)
 		})
+		t.Run("Bucket id does not move the task and returns the stored bucket", func(t *testing.T) {
+			// Task 9 sits in bucket 1 of kanban view 4; bucket 2 is in the same view.
+			rec, err := testHandler.testUpdateWithUser(nil, map[string]string{"task": "9"}, `{"title":"bucket stays","bucket_id":2}`)
+			require.NoError(t, err)
+			updated := &models.Task{}
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), updated))
+			assert.Equal(t, int64(1), updated.BucketID)
+			db.AssertExists(t, "task_buckets", map[string]interface{}{
+				"task_id":         9,
+				"project_view_id": 4,
+				"bucket_id":       1,
+			}, false)
+		})
+		t.Run("Bucket id outside the task's project returns 0", func(t *testing.T) {
+			// Bucket 4 belongs to project 2's kanban view; task 10 is in project 1.
+			rec, err := testHandler.testUpdateWithUser(nil, map[string]string{"task": "10"}, `{"title":"foreign bucket","bucket_id":4}`)
+			require.NoError(t, err)
+			updated := &models.Task{}
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), updated))
+			assert.Equal(t, int64(0), updated.BucketID)
+			db.AssertExists(t, "task_buckets", map[string]interface{}{
+				"task_id":         10,
+				"project_view_id": 4,
+				"bucket_id":       1,
+			}, false)
+		})
 	})
 
 	t.Run("Delete", func(t *testing.T) {
@@ -164,6 +190,13 @@ func TestHumaTask_Create(t *testing.T) {
 		require.Equal(t, http.StatusCreated, rec.Code, "body: %s", rec.Body.String())
 		assert.Contains(t, rec.Body.String(), `"title":"Lorem Ipsum"`)
 		assert.Contains(t, rec.Body.String(), `"project_id":1`)
+	})
+	t.Run("Labels are not echoed", func(t *testing.T) {
+		rec := create("1", `{"title":"no labels","labels":[{"title":"newlabel"}]}`)
+		require.Equal(t, http.StatusCreated, rec.Code, "body: %s", rec.Body.String())
+		created := &models.Task{}
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), created))
+		assert.Empty(t, created.Labels)
 	})
 	t.Run("Project id from body is ignored - URL wins", func(t *testing.T) {
 		rec := create("1", `{"title":"url wins","project_id":7}`)
@@ -270,6 +303,11 @@ func TestHumaTask_ReadByIndex(t *testing.T) {
 		assert.Equal(t, http.StatusNotFound, rec.Code, "body: %s", rec.Body.String())
 		assert.Contains(t, rec.Body.String(), fmt.Sprintf(`"code":%d`, models.ErrCodeProjectDoesNotExist))
 	})
+	t.Run("Identifier of an inaccessible project looks like an unknown one", func(t *testing.T) {
+		rec := get("TEST2", "1")
+		assert.Equal(t, http.StatusNotFound, rec.Code, "body: %s", rec.Body.String())
+		assert.Contains(t, rec.Body.String(), fmt.Sprintf(`"code":%d`, models.ErrCodeProjectDoesNotExist))
+	})
 	t.Run("Nonexistent index returns 404", func(t *testing.T) {
 		rec := get("1", "99999")
 		assert.Equal(t, http.StatusNotFound, rec.Code, "body: %s", rec.Body.String())
@@ -277,6 +315,14 @@ func TestHumaTask_ReadByIndex(t *testing.T) {
 	t.Run("No permission returns 403", func(t *testing.T) {
 		// Project 2 is inaccessible to user1; must be 403, not a 404 oracle.
 		rec := get("2", "1")
+		assert.Equal(t, http.StatusForbidden, rec.Code, "body: %s", rec.Body.String())
+	})
+	t.Run("Trashed task returns ErrTaskIsInTrash", func(t *testing.T) {
+		rec := get("1", "34")
+		assert.Equal(t, http.StatusNotFound, rec.Code, "body: %s", rec.Body.String())
+		assert.Contains(t, rec.Body.String(), fmt.Sprintf(`"code":%d`, models.ErrCodeTaskIsInTrash))
+
+		rec = humaRequest(t, h.e, http.MethodGet, "/api/v2/projects/1/tasks/by-index/34", "", humaTokenFor(t, &testuser13), "")
 		assert.Equal(t, http.StatusForbidden, rec.Code, "body: %s", rec.Body.String())
 	})
 }

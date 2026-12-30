@@ -26,6 +26,7 @@ import (
 	"code.vikunja.io/api/pkg/cron"
 	"code.vikunja.io/api/pkg/db"
 	"code.vikunja.io/api/pkg/events"
+	"code.vikunja.io/api/pkg/files"
 	"code.vikunja.io/api/pkg/log"
 	"code.vikunja.io/api/pkg/notifications"
 	"code.vikunja.io/api/pkg/user"
@@ -47,6 +48,8 @@ import (
 // teams, time entries, unread markers, OAuth codes, user tokens, TOTP and
 // notifications — is removed, and a failed storage delete of an attachment
 // fails the deletion instead of being logged.
+// Modified by mia·nube on 2026-12-30: on the v2.9.1 merge, projects in the trash
+// count like any other: they go with their files, and a shared one refuses.
 
 // User deletion must happen here in this packaage because we want to delete everything associated to this user.
 // Because most of these things are managed in the models package, using them has to happen here.
@@ -142,8 +145,9 @@ func (err *ErrUserOwnsSharedResources) HTTPError() web.HTTPError {
 	}
 }
 
+// countWhere includes the trash: whoever can reach a project can restore it.
 func countWhere(s *xorm.Session, bean any, query string, args ...any) (int64, error) {
-	return s.Where(query, args...).Count(bean)
+	return s.Unscoped().Where(query, args...).Count(bean)
 }
 
 // ownedProjectIsShared reports whether deleting p (and with it its child
@@ -197,7 +201,8 @@ func planUserDeletion(s *xorm.Session, u *user.User) (plan *userDeletionPlan, er
 	constraint := &ErrUserOwnsSharedResources{UserID: u.ID}
 
 	owned := []*Project{}
-	if err = s.Where("owner_id = ?", u.ID).OrderBy("id asc").Find(&owned); err != nil {
+	// Including the trash, whose projects would otherwise be left without an owner.
+	if err = s.Unscoped().Where("owner_id = ?", u.ID).OrderBy("id asc").Find(&owned); err != nil {
 		return nil, err
 	}
 	ownedIDs := make(map[int64]bool, len(owned))
@@ -214,7 +219,7 @@ func planUserDeletion(s *xorm.Session, u *user.User) (plan *userDeletionPlan, er
 			continue
 		}
 		if !ownedIDs[p.parentID()] {
-			// Child projects are deleted by their parent's Delete.
+			// Child projects are deleted with their parent.
 			plan.topLevelProjects = append(plan.topLevelProjects, p)
 		}
 	}
@@ -299,27 +304,31 @@ func deleteUserResidue(s *xorm.Session, u *user.User, plan *userDeletionPlan) (e
 		}
 	}
 
-	// Attachments on kept tasks, with their stored files. The bytes go inside
-	// the transaction, like every other attachment deletion, so a failed
-	// storage delete fails the user deletion instead of being logged.
+	// Attachments on kept tasks, with their stored files, unless a duplicated
+	// task still uses the same file.
 	attachments := []*TaskAttachment{}
 	if err = s.Where("created_by_id = ?", u.ID).Find(&attachments); err != nil {
 		return err
 	}
 	for _, a := range attachments {
-		if !a.IsLink() {
-			if err = deleteFileIfExists(s, a.FileID); err != nil {
-				return err
-			}
+		file, err := lockAttachmentFile(s, a.FileID)
+		if err != nil {
+			return err
 		}
 		if _, err = s.Where("cover_image_attachment_id = ?", a.ID).
 			Cols("cover_image_attachment_id").
 			NoAutoTime().
+			Unscoped().
 			Update(&Task{CoverImageAttachmentID: 0}); err != nil {
 			return err
 		}
 		if _, err = s.ID(a.ID).Delete(&TaskAttachment{}); err != nil {
 			return err
+		}
+		if file != nil {
+			if err = deleteFileIfUnreferenced(s, file); err != nil {
+				return err
+			}
 		}
 	}
 
@@ -375,7 +384,9 @@ func deleteUserResidue(s *xorm.Session, u *user.User, plan *userDeletionPlan) (e
 	}{
 		{builder.Eq{"user_id": u.ID}, &ProjectUser{}},
 		{builder.Eq{"shared_by_id": u.ID}, &LinkSharing{}},
-		{builder.Or(builder.Eq{"created_by_id": u.ID}, builder.Eq{"user_id": u.ID}), &Webhook{}},
+		// Webhooks the user owns go below. One another user has taken over stays;
+		// one without an owner still belongs to its creator.
+		{builder.Or(builder.Eq{"created_by_id": u.ID, "owner_id": 0}, builder.Eq{"user_id": u.ID}), &Webhook{}},
 		{builder.Eq{"user_id": u.ID}, &TimeEntry{}},
 		{builder.Eq{"user_id": u.ID}, &TaskUnreadStatus{}},
 		{builder.Eq{"user_id": u.ID}, &OAuthCode{}},
@@ -396,10 +407,39 @@ func deleteUserResidue(s *xorm.Session, u *user.User, plan *userDeletionPlan) (e
 // This action is irrevocable.
 // Public to allow deletion from the CLI.
 //
-// It returns *ErrUserOwnsSharedResources, before changing anything for this
-// user, when the deletion would have to remove or reassign data that other
+// It returns *ErrUserOwnsSharedResources, before removing any stored file, when the deletion would have to remove or reassign data that other
 // users rely on. Like any other error, the caller must roll back the session.
 func DeleteUser(s *xorm.Session, u *user.User) (err error) {
+	ownedBots := []*user.User{}
+	if err = s.Where("bot_owner_id = ?", u.ID).Find(&ownedBots); err != nil {
+		return err
+	}
+	ownerIDs := []int64{u.ID}
+	for _, bot := range ownedBots {
+		ownerIDs = append(ownerIDs, bot.ID)
+	}
+	projects := []*Project{}
+	if err = s.Unscoped().In("owner_id", ownerIDs).Find(&projects); err != nil {
+		return err
+	}
+	projectIDs, _ := getProjectIDsFromProjects(projects)
+	views, err := lockProjectTreeViewsForPositionUpdate(s, projectIDs...)
+	if err != nil {
+		return err
+	}
+
+	// The stored files go last, when every row is gone, but still inside the
+	// transaction: a rollback up to then keeps them, and one that cannot be
+	// removed fails the deletion instead of only being logged after the commit.
+	removeFiles, stop := files.CollectRemovals(s)
+	defer stop()
+	if err = deleteUserInViews(s, u, views); err != nil {
+		return err
+	}
+	return removeFiles()
+}
+
+func deleteUserInViews(s *xorm.Session, u *user.User, views []*ProjectView) (err error) {
 	plan, err := planUserDeletion(s, u)
 	if err != nil {
 		return err
@@ -410,23 +450,14 @@ func DeleteUser(s *xorm.Session, u *user.User) (err error) {
 	if err = s.Where("bot_owner_id = ?", u.ID).Find(&ownedBots); err != nil {
 		return err
 	}
-	// Ask for all of them first: a rollback does not restore the stored files of
-	// a bot that was deleted before another one refused.
 	for _, bot := range ownedBots {
-		if err = CheckUserDeletable(s, bot); err != nil {
-			return err
-		}
-	}
-	for _, bot := range ownedBots {
-		if err = DeleteUser(s, bot); err != nil {
+		if err = deleteUserInViews(s, bot, views); err != nil {
 			return err
 		}
 	}
 
 	for _, p := range plan.topLevelProjects {
-		// The user owns every project in the plan, so Delete may remove
-		// their default project too.
-		if err = p.Delete(s, u); err != nil {
+		if err = hardDeleteProjectInViews(s, p, nil, views); err != nil {
 			return err
 		}
 	}
@@ -451,6 +482,8 @@ func DeleteUser(s *xorm.Session, u *user.User) (err error) {
 		{"user_id", &Reaction{}},
 		{"user_id", &Favorite{}},
 		{"owner_id", &APIToken{}},
+		{"owner_id", &Webhook{}},
+		{"user_id", &user.Identity{}},
 	}
 
 	for _, entity := range relatedEntities {

@@ -26,6 +26,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"code.vikunja.io/api/pkg/log"
 	"code.vikunja.io/api/pkg/models"
 	"code.vikunja.io/api/pkg/modules/linkattachments"
 	"code.vikunja.io/api/pkg/web"
@@ -61,7 +62,9 @@ func toAttachmentUploadError(err error) AttachmentUploadError {
 		details := httpErr.HTTPError()
 		return AttachmentUploadError{Code: details.Code, Message: details.Message}
 	}
-	return AttachmentUploadError{Message: err.Error()}
+	// Storage and database errors can carry internal detail.
+	log.Errorf("Could not upload attachment: %s", err)
+	return AttachmentUploadError{Message: "The file could not be uploaded."}
 }
 
 // Modified by mia·nube on 2026-08-03: added LinkAttachmentRedirect, so an

@@ -17,10 +17,11 @@
 package apiv2
 
 import (
-	"fmt"
+	"encoding/json"
 	"time"
 
 	"code.vikunja.io/api/pkg/config"
+	"code.vikunja.io/api/pkg/utils"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/conditional"
@@ -54,19 +55,24 @@ func NewPaginated[T any](items []T, total int64, page, perPage int) Paginated[T]
 	}
 }
 
-// ListParams carries the standard (page, per_page, q) query shape for list operations.
+// PageParams carries the (page, per_page) query shape for list operations without search.
 // per_page has no schema default or maximum: both come from service.maxitemsperpage in Resolve.
+type PageParams struct {
+	Page    int `query:"page"     default:"1" minimum:"1" doc:"1-based page number."`
+	PerPage int `query:"per_page" minimum:"1" doc:"Items per page. Defaults to the instance's configured maximum (service.maxitemsperpage, reported as max_items_per_page by /info) and is silently capped at it; asking for more is not an error."`
+}
+
+// ListParams carries the standard (page, per_page, q) query shape for list operations.
 type ListParams struct {
-	Page    int    `query:"page"     default:"1" minimum:"1" doc:"1-based page number."`
-	PerPage int    `query:"per_page" minimum:"1" doc:"Items per page. Defaults to the instance's configured maximum (service.maxitemsperpage, reported as max_items_per_page by /info) and is silently capped at it; asking for more is not an error."`
-	Q       string `query:"q" doc:"Search query; filters the list to items matching this string."`
+	PageParams
+	Q string `query:"q" doc:"Search query; filters the list to items matching this string."`
 }
 
 // A signature drift would make Huma silently stop applying the cap.
-var _ huma.Resolver = (*ListParams)(nil)
+var _ huma.Resolver = (*PageParams)(nil)
 
 // Resolve defaults and caps per_page to service.maxitemsperpage, like /api/v1.
-func (l *ListParams) Resolve(huma.Context) []error {
+func (l *PageParams) Resolve(huma.Context) []error {
 	maxItems := config.ServiceMaxItemsPerPage.GetInt()
 	if l.PerPage <= 0 || l.PerPage > maxItems {
 		l.PerPage = maxItems
@@ -85,9 +91,13 @@ type singleReadBody[T any] struct {
 	Body *T
 }
 
-// permission is folded into the ETag so a share/role change invalidates the cache.
-func conditionalReadResponse[T any](p *conditional.Params, body *T, modified time.Time, permission int) (*singleReadBody[T], error) {
-	e := fmt.Sprintf("%d-%d", modified.UnixNano(), permission)
+// body must carry the caller's max_permission so a share/role change invalidates the cache.
+func conditionalReadResponse[T any](p *conditional.Params, body *T, modified time.Time) (*singleReadBody[T], error) {
+	encoded, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	e := utils.ETag(encoded)
 	if p.HasConditionalParams() {
 		if err := p.PreconditionFailed(e, modified); err != nil {
 			return nil, err
@@ -98,3 +108,9 @@ func conditionalReadResponse[T any](p *conditional.Params, body *T, modified tim
 
 // emptyBody marks delete / no-content operations.
 type emptyBody struct{}
+
+// AccessRemovalParams carries the cleanup options for operations that revoke project access.
+type AccessRemovalParams struct {
+	DeleteWebhooks   bool `query:"delete_webhooks" default:"true" doc:"Delete the webhooks owned by users who lose access. Set to false to keep them: they transfer to you with the same destination if you can write to the project; otherwise they are disabled. Your own webhooks are deleted if you lose access."`
+	RevokeLinkShares bool `query:"revoke_link_shares" doc:"Delete the link shares created by users who lose access. By default they keep working."`
+}

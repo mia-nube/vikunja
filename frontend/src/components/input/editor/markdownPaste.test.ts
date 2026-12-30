@@ -9,6 +9,8 @@ import {createEditorExtensions, type EditorExtensionDeps} from './editorExtensio
 
 window.API_URL = 'http://localhost:3456'
 
+const editors: Editor[] = []
+
 function createEditor(content: string) {
 	const holder = document.createElement('div')
 	document.body.appendChild(holder)
@@ -27,6 +29,7 @@ function createEditor(content: string) {
 	}
 
 	editor = new Editor({element: holder, extensions: createEditorExtensions(deps), content})
+	editors.push(editor)
 
 	return editor
 }
@@ -52,6 +55,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+	editors.splice(0).forEach(editor => editor.destroy())
 	document.body.innerHTML = ''
 })
 
@@ -110,5 +114,16 @@ describe('pasting html alongside markdown characters', () => {
 		paste(editor, '# Heading\n', html)
 
 		expect(editor.getHTML()).toContain('<h1>Heading</h1>')
+	})
+})
+
+describe('pasting markdown with tables', () => {
+	it('drops the grid of a table whose spans imply too many cells', () => {
+		const editor = createEditor('<p></p>')
+
+		paste(editor, '# Heading\n\n<table><tr><td colspan="100000000">x</td></tr></table>\n')
+
+		expect(editor.getHTML()).not.toContain('<table')
+		expect(editor.getText()).toContain('x')
 	})
 })

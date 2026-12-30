@@ -117,6 +117,7 @@ type Task struct {
 	DueDate      *time.Time         `json:"due_date,omitempty"`
 	EndDate      *time.Time         `json:"end_date,omitempty"`
 	PercentDone  float64            `json:"percent_done,omitempty"`
+	Attachments  []*TaskAttachment  `json:"attachments,omitempty"`
 	// URL is not on the wire; commands fill it before printing.
 	URL string `json:"url,omitempty"`
 }
@@ -133,6 +134,40 @@ type TaskPatch struct {
 	Description *string `json:"description,omitempty"`
 	Done        *bool   `json:"done,omitempty"`
 	Priority    *int64  `json:"priority,omitempty"`
+}
+
+type TaskReference struct {
+	ID       int64                `json:"id,omitempty"`
+	TaskID   int64                `json:"task_id,omitempty"`
+	URL      string               `json:"url"`
+	Title    string               `json:"title"`
+	Provider string               `json:"provider,omitempty"`
+	Kind     string               `json:"kind,omitempty"`
+	MimeType string               `json:"mime_type,omitempty"`
+	Status   *TaskReferenceStatus `json:"status,omitempty"`
+}
+
+type TaskReferenceStatus struct {
+	Label string `json:"label"`
+	Tone  string `json:"tone,omitempty"`
+}
+
+// TaskAttachment matches pkg/models.TaskAttachment.
+type TaskAttachment struct {
+	ID      int64     `json:"id"`
+	TaskID  int64     `json:"task_id"`
+	File    *File     `json:"file,omitempty"`
+	Created time.Time `json:"created,omitempty"`
+	// URL is not on the wire; commands fill it before printing.
+	URL string `json:"url,omitempty"`
+}
+
+// File matches the metadata of pkg/files.File.
+type File struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+	Mime string `json:"mime,omitempty"`
+	Size uint64 `json:"size"`
 }
 
 // TaskComment matches pkg/models/task_comments.TaskComment.

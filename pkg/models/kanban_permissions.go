@@ -33,7 +33,7 @@ func (b *Bucket) CanCreate(s *xorm.Session, a web.Auth) (bool, error) {
 		return false, err
 	}
 
-	// Capped here rather than in Create so imports and duplication can copy larger boards.
+	// Imports have a separate, higher limit in CheckItemLimit. Duplication can copy larger boards.
 	count, err := s.Where("project_view_id = ?", pv.ID).Count(&Bucket{})
 	if err != nil {
 		return false, err
@@ -84,7 +84,7 @@ func (b *Bucket) getOwnView(s *xorm.Session) (*ProjectView, error) {
 
 // Not Project.CanUpdate: that swallows the archived error to allow un-archiving, buckets must not get that.
 func canWriteBucketProject(s *xorm.Session, projectID int64, a web.Auth) (bool, error) {
-	if isInstanceAdmin(s, a) {
+	if isPseudoProjectInstanceAdmin(s, projectID, a) {
 		return true, nil
 	}
 

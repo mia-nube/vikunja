@@ -158,30 +158,27 @@ func CreateBotUser(s *xorm.Session, bot *User, owner *User) (*User, error) {
 		return nil, err
 	}
 
-	bot.ID = 0
-	bot.BotOwnerID = owner.ID
-	bot.Status = StatusActive
-	bot.Issuer = IssuerLocal
-	bot.Password = ""
-	bot.Email = ""
-	bot.AvatarProvider = config.DefaultSettingsAvatarProvider.GetString()
-	bot.AvatarFileID = config.DefaultSettingsAvatarFileID.GetInt64()
-	bot.EmailRemindersEnabled = false
-	bot.DiscoverableByName = false
-	bot.DiscoverableByEmail = false
-	bot.OverdueTasksRemindersEnabled = false
-	bot.OverdueTasksRemindersTime = config.DefaultSettingsOverdueTaskRemindersTime.GetString()
-	if bot.OverdueTasksRemindersTime == "" {
-		bot.OverdueTasksRemindersTime = "9:00"
-	}
-	bot.DefaultProjectID = 0
-	bot.WeekStart = config.DefaultSettingsWeekStart.GetInt()
-	bot.Timezone = config.DefaultSettingsTimezone.GetString()
-	if bot.Timezone == "" {
-		bot.Timezone = config.GetTimeZone().String()
+	*bot = User{
+		Username:                  bot.Username,
+		Name:                      bot.Name,
+		BotOwnerID:                owner.ID,
+		Status:                    StatusActive,
+		Issuer:                    IssuerLocal,
+		AvatarProvider:            config.DefaultSettingsAvatarProvider.GetString(),
+		AvatarFileID:              config.DefaultSettingsAvatarFileID.GetInt64(),
+		OverdueTasksRemindersTime: config.DefaultSettingsOverdueTaskRemindersTime.GetString(),
+		WeekStart:                 config.DefaultSettingsWeekStart.GetInt(),
+		Timezone:                  config.DefaultSettingsTimezone.GetString(),
+		Language:                  bot.Language,
 	}
 	if bot.Language == "" {
 		bot.Language = config.DefaultSettingsLanguage.GetString()
+	}
+	if bot.OverdueTasksRemindersTime == "" {
+		bot.OverdueTasksRemindersTime = "09:00"
+	}
+	if bot.Timezone == "" {
+		bot.Timezone = config.GetTimeZone().String()
 	}
 
 	if _, err := s.Insert(bot); err != nil {
@@ -262,16 +259,14 @@ func checkIfUserExists(s *xorm.Session, user *User) (err error) {
 		return ErrUsernameExists{user.ID, user.Username}
 	}
 
-	// Check if the user already existst with that email
+	if !user.IsLocalUser() {
+		return nil
+	}
 	exists = true
 	userToCheck := &User{
 		Email:   user.Email,
 		Issuer:  user.Issuer,
 		Subject: user.Subject,
-	}
-
-	if user.Issuer != IssuerLocal {
-		userToCheck.Email = ""
 	}
 
 	_, err = getUser(s, userToCheck, false)
@@ -282,7 +277,7 @@ func checkIfUserExists(s *xorm.Session, user *User) (err error) {
 			return err
 		}
 	}
-	if exists && user.Issuer == IssuerLocal {
+	if exists {
 		return ErrUserEmailExists{user.ID, user.Email}
 	}
 

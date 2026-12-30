@@ -41,10 +41,13 @@ without breaking sessions in unrelated repos.
 
 1. Authenticates as you. Default is OAuth 2.0 Authorization Code + PKCE
    against Vikunja's built-in authorization server (Vikunja 2.3+ — no
-   client registration needed). veans prints an authorize URL; you open
-   it in your browser, sign in, and paste the resulting
-   `vikunja-veans-cli://callback?code=...` URL back into the CLI. The
-   browser will fail to open the custom scheme — that's expected; the
+   client registration needed). veans opens the authorize URL in your
+   browser and catches the redirect on a loopback port.
+
+   On a machine without a browser (e.g. over SSH), open the printed URL
+   on any machine, sign in, and paste the
+   `http://127.0.0.1:NNN/callback?code=...` URL the browser ends up on back
+   into the CLI. The page itself fails to load, which is expected; the
    address bar still has what we need.
 
    Alternative auth modes:
@@ -75,11 +78,12 @@ veans init                     OAuth/login → create bot → mint token → wri
 veans prime                    emit system prompt for agents (silent if no .veans.yml)
 veans list                     filtered list (--ready, --mine, --branch, --filter, --status); emits JSON
 veans show <id>                view a task (JSON)
-veans create "title"           --description, --label, --status, --priority, --parent, --blocked-by
+veans create "title"           --description, --label, --status, --priority, --parent, --blocked-by, --attach
 veans update <id>              --status, --title, --priority, --label-add/remove,
                                --description, --description-replace-old/new, --description-append,
-                               --comment, --reason, --if-unchanged-since
+                               --comment, --reason, --if-unchanged-since, --attach
 veans claim <id>               assign the bot, move to In Progress, tag with current branch label
+veans reference <id>           --url URL --title TITLE [--provider NAME --kind KIND --mime-type TYPE --status LABEL --tone TONE]
 veans api METHOD PATH          raw REST passthrough — escape hatch for endpoints not wrapped here
 veans login                    re-mint the bot's token (rotation)
 veans version
@@ -87,6 +91,12 @@ veans version
 
 Task IDs accept `PROJ-NN` (when the project has an identifier), `#NN`
 (when it doesn't), or a bare integer.
+
+`veans prime` tells agents to link each pull or merge request to its tasks
+when the API reports `tasks_references.update` for the current token.
+Run `veans login` to mint a fresh bot token with this permission.
+Running `veans reference` again with the same URL replaces the reference
+and clears omitted fields.
 
 ## `.veans.yml`
 
@@ -119,6 +129,8 @@ Resolved in order on every command:
 2. **`VEANS_TOKEN`** env var (read-only). Intended for CI / containers.
 3. **`~/.config/veans/credentials.yml`** (mode 0600) — automatic fallback
    when the keychain is unavailable.
+
+Set `VEANS_NO_KEYRING=1` to skip the keychain entirely.
 
 ## Trusted servers
 
@@ -181,9 +193,8 @@ PR lands.
 
 ## Out of scope (for now)
 
-- OAuth 2.0 device flow (RFC 8628) — would let SSH'd / headless setups
-  authenticate without a browser-on-the-same-machine; not implemented
-  upstream yet.
+- OAuth 2.0 device flow (RFC 8628) — would replace the headless
+  paste-back step; not implemented upstream yet.
 - Project-scoped API tokens — Vikunja doesn't ship them yet. The
   credential schema's `scope` field is forward-compatible for when it does.
 - Auto-installing hook snippets. We print them; you paste them.

@@ -1,8 +1,8 @@
 import {queryOptions, useMutation, type QueryClient} from '@tanstack/vue-query'
 
 import {
+	projectsCount,
 	projectsCreate,
-	projectsDelete,
 	projectsDuplicate,
 	projectsList,
 	projectsRead,
@@ -17,13 +17,14 @@ import type {
 import {queryClient} from '@/client/queryClient'
 import {PERMISSIONS} from '@/constants/permissions'
 import {colorFromHex} from '@/helpers/color/colorFromHex'
-import {removeProjectFromHistory} from '@/modules/projectHistory'
 import {i18n} from '@/i18n'
 
+import {invalidateAccessLossCleanup, type AccessLossChoice} from './accessLossCleanup'
 import {contextMutationOptions} from './contextMutation'
 import {fetchAllPages} from './fetchAllPages'
 import {setSubscription} from './subscriptionRequests'
 import {taskKeys} from './tasks'
+import {isProjectInTrashError} from './trashErrors'
 
 export type ProjectResponse = Omit<Project,
 	'id' |
@@ -66,7 +67,10 @@ type ProjectDraft = Required<Pick<ProjectWritable,
 	'position'
 >>
 
-type UpdateProjectInput = ProjectDraft & {id: number}
+type UpdateProjectInput = ProjectDraft & {
+	id: number,
+	accessLoss?: AccessLossChoice,
+}
 
 type DuplicateProjectInput = {
 	projectId: number
@@ -78,6 +82,7 @@ export const projectKeys = {
 	all: ['projects'] as const,
 	list: () => ['projects', 'list'] as const,
 	detail: (id: number) => ['projects', 'detail', id] as const,
+	count: (id: number) => ['projects', 'detail', id, 'count'] as const,
 }
 
 export function createProjectDraft(project: Partial<ProjectWritable> = {}): ProjectDraft {
@@ -175,6 +180,8 @@ export function projectQuery(id: number) {
 			return normalizeProject(data)
 		},
 		enabled: id !== 0,
+		// All consumers suppress trash errors; ProjectView renders the notice.
+		meta: {handlesError: isProjectInTrashError},
 	})
 }
 
@@ -222,6 +229,12 @@ export function getSavedFilterIdFromProjectId(projectId: number): number {
 
 export function getProjectIdFromSavedFilterId(savedFilterId: number): number {
 	return savedFilterId > 0 ? savedFilterId * -1 - 1 : 0
+}
+
+export const FAVORITES_PSEUDO_PROJECT_ID = -1
+
+export function isFavoritesPseudoProject(project: Pick<Project, 'id'> | null | undefined): boolean {
+	return project?.id === FAVORITES_PSEUDO_PROJECT_ID
 }
 
 export function isSavedFilterProject(project: Pick<Project, 'id'> | null | undefined): boolean {
@@ -276,7 +289,7 @@ function mergeProjectMetadata(previous: ProjectResponse, updated: ProjectRespons
 }
 
 // Project callers let failures reach the global Vue error handler, which toasts them.
-const toastError = () => false
+export const toastError = () => false
 
 export function createProjectMutationOptions() {
 	return contextMutationOptions({
@@ -297,27 +310,29 @@ export function createProjectMutationOptions() {
 
 export function updateProjectMutationOptions(successMessage?: string) {
 	return contextMutationOptions({
-		mutationFn: async ({id, ...project}: UpdateProjectInput) => {
+		mutationFn: async ({id, accessLoss, ...project}: UpdateProjectInput) => {
 			const {data} = await projectsUpdate({
 				path: {id},
-				body: projectBody(project),
+				body: {
+					...projectBody(project),
+					...accessLoss,
+				},
 			})
 			return normalizeProject({...project, ...data})
 		},
 		optimistic: {
 			queryKeys: ({id}) => [projectKeys.list(), projectKeys.detail(id)],
-			update: ({id, ...project}, client) => {
+			update: ({id, accessLoss: _accessLoss, ...project}, client) => {
 				const previous = getCachedProject(id, client)
-				const refetchList = !previous
-					|| previous.is_archived !== project.is_archived
-					|| previous.parent_project_id !== project.parent_project_id
+				const parentChanged = !previous || previous.parent_project_id !== project.parent_project_id
+				const refetchList = parentChanged || previous.is_archived !== project.is_archived
 				client.setQueryData<ProjectListResult>(projectKeys.list(), current =>
 					current ? mapProjectNavigationItem(current, id, existing => normalizeProject({...existing, ...project})) : current,
 				)
 				client.setQueryData<ProjectResponse>(projectKeys.detail(id), current =>
 					current ? normalizeProject({...current, ...project}) : current,
 				)
-				return {refetchList}
+				return {refetchList, parentChanged}
 			},
 		},
 		onSuccess: (updated, input, client, context) => {
@@ -333,6 +348,7 @@ export function updateProjectMutationOptions(successMessage?: string) {
 			)
 		},
 		onSettled: ({id}, client, context) => Promise.all([
+			context.parentChanged && invalidateAccessLossCleanup(client),
 			// Archive and parent changes affect descendants beyond the patched project.
 			client.invalidateQueries({
 				queryKey: projectKeys.list(),
@@ -417,29 +433,23 @@ function descendantIds(projects: readonly ProjectResponse[], projectId: number):
 	return [projectId, ...children.flatMap(project => descendantIds(projects, project.id))]
 }
 
-export function deleteProjectMutationOptions() {
-	return contextMutationOptions({
-		mutationFn: async (id: number) => {
-			await projectsDelete({path: {id}})
-		},
-		optimistic: {
-			queryKeys: () => [projectKeys.list()],
-			update: (id, client) => {
-				const list = client.getQueryData<ProjectListResult>(projectKeys.list())
-				const ids = new Set(list ? descendantIds(list.projects, id) : [id])
-				client.setQueryData<ProjectListResult>(projectKeys.list(), current =>
-					current ? {...current, projects: current.projects.filter(project => !ids.has(project.id))} : current,
-				)
-				return ids
-			},
-		},
-		onSuccess: (_data, id, client, ids) => {
-			ids.forEach(projectId => client.removeQueries({queryKey: projectKeys.detail(projectId)}))
-			removeProjectFromHistory({id})
-		},
-		onSettled: (_input, client) => client.invalidateQueries({queryKey: projectKeys.list(), refetchType: 'none'}),
-		successMessage: () => i18n.global.t('project.delete.success'),
-		toastError,
+export function removeProjectSubtree(client: QueryClient, id: number): Set<number> {
+	const list = client.getQueryData<ProjectListResult>(projectKeys.list())
+	const ids = new Set(list ? descendantIds(list.projects, id) : [id])
+	client.setQueryData<ProjectListResult>(projectKeys.list(), current =>
+		current ? {...current, projects: current.projects.filter(project => !ids.has(project.id))} : current,
+	)
+	return ids
+}
+
+export function projectCountQuery(id: number) {
+	return queryOptions({
+		queryKey: projectKeys.count(id),
+		queryFn: async ({signal}) => (await projectsCount({path: {id}, signal})).data,
+		staleTime: 0,
+		enabled: id > 0,
+		// ProjectSettingsDelete renders a fallback text instead.
+		meta: {handlesError: true},
 	})
 }
 
@@ -484,10 +494,6 @@ export function usePatchProjectFavoriteMutation() {
 
 export function useSetProjectSubscriptionMutation() {
 	return useMutation(setProjectSubscriptionMutationOptions())
-}
-
-export function useDeleteProjectMutation() {
-	return useMutation(deleteProjectMutationOptions())
 }
 
 export function useDuplicateProjectMutation() {

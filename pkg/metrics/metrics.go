@@ -17,6 +17,7 @@
 package metrics
 
 import (
+	"sync"
 	"time"
 
 	"code.vikunja.io/api/pkg/db"
@@ -53,14 +54,17 @@ var countTables = map[string]string{
 	AttachmentsCountKey: "task_attachments",
 }
 
-var registry *prometheus.Registry
+var (
+	registry     *prometheus.Registry
+	initRegistry sync.Once
+)
 
 func GetRegistry() *prometheus.Registry {
-	if registry == nil {
+	initRegistry.Do(func() {
 		registry = prometheus.NewRegistry()
 		registry.MustRegister(collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 		registry.MustRegister(collectors.NewGoCollector())
-	}
+	})
 
 	return registry
 }
@@ -118,8 +122,8 @@ func countFromDatabase(key string) (int64, error) {
 	defer s.Close()
 
 	query := s.Table(table)
-	if key == TaskCountKey {
-		// Exclude soft-deleted tasks; no bean here, so the xorm deleted tag doesn't apply
+	if key == TaskCountKey || key == ProjectCountKey {
+		// Exclude trashed rows; no bean here, so the xorm deleted tag doesn't apply
 		query = query.Where("deleted_at IS NULL")
 	}
 

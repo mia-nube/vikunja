@@ -143,11 +143,11 @@ func buildLyingZipEntryZip(t *testing.T, declaredUncompressed uint64, actualUnco
 func setLimits(t *testing.T, maxSize, maxUserStorage string, maxFiles int64) {
 	t.Helper()
 	config.MigrationVikunjaFileMaxSize.Set(maxSize)
-	config.MigrationVikunjaFileMaxUserStorage.Set(maxUserStorage)
+	config.MigrationMaxUserStorage.Set(maxUserStorage)
 	config.MigrationVikunjaFileMaxFiles.Set(maxFiles)
 	t.Cleanup(func() {
 		config.MigrationVikunjaFileMaxSize.Set("256MB")
-		config.MigrationVikunjaFileMaxUserStorage.Set("1GB")
+		config.MigrationMaxUserStorage.Set("1GB")
 		config.MigrationVikunjaFileMaxFiles.Set(10000)
 	})
 }
@@ -282,6 +282,21 @@ func TestVikunjaFileLimits(t *testing.T) {
 		db.AssertExists(t, "files", map[string]interface{}{"name": "blob.bin", "size": 5}, false)
 	})
 
+	t.Run("shared attachments consume storage once", func(t *testing.T) {
+		db.LoadAndAssertFixtures(t)
+		quota := existingStorage(t) + int64(len("hello"))
+		setLimits(t, "256MB", fmt.Sprintf("%dB", quota), 10000)
+		data := strings.Replace(testLimitsDataJSON, `"comments": []`, `"comments": []
+		}, {
+			"id": 2, "title": "second task",
+			"attachments": [{"id": 2, "file": {"id": 1, "name": "blob.bin"}}]`, 1)
+		export := buildExportWithFiles(t, data, []struct {
+			name    string
+			content []byte
+		}{{"files/1", []byte("hello")}})
+		require.NoError(t, runMigrate(t, export))
+	})
+
 	t.Run("a queued import upload does not consume the storage quota", func(t *testing.T) {
 		db.LoadAndAssertFixtures(t)
 		quota := existingStorage(t) + int64(len("hello"))
@@ -326,7 +341,7 @@ func TestVikunjaFileLimits(t *testing.T) {
 		db.AssertMissing(t, "projects", map[string]interface{}{"title": "background quota project"})
 	})
 
-	t.Run("reused entries debit storage on every open", func(t *testing.T) {
+	t.Run("reused entries with different filenames debit storage separately", func(t *testing.T) {
 		db.LoadAndAssertFixtures(t)
 		setLimits(t, "256MB", fmt.Sprintf("%dB", existingStorage(t)+1000), 10000)
 		data := `[{
@@ -349,7 +364,7 @@ func TestVikunjaFileLimits(t *testing.T) {
 		db.LoadAndAssertFixtures(t)
 		config.MigrationVikunjaFileMaxSize.Set("256KB")
 		config.MigrationVikunjaFileMaxFiles.Set(10000)
-		config.MigrationVikunjaFileMaxUserStorage.Set("1GB")
+		config.MigrationMaxUserStorage.Set("1GB")
 		t.Cleanup(func() {
 			config.MigrationVikunjaFileMaxSize.Set("256MB")
 		})
@@ -644,4 +659,21 @@ func TestFilterItemCount(t *testing.T) {
 	require.ErrorAs(t, err, &limitErr)
 	db.AssertMissing(t, "projects", map[string]interface{}{"title": "filter-limit project"})
 	db.AssertMissing(t, "saved_filters", map[string]interface{}{"title": "f1"})
+
+	t.Run("preflight rejects filters over the item limit", func(t *testing.T) {
+		config.MigrationMaxItems.Set(2)
+		require.NoError(t, checkFilterItemCount([]byte(`[{"title":"f1"},{"title":"f2"}]`)))
+		require.ErrorAs(t, checkFilterItemCount([]byte(filters)), &limitErr)
+	})
+
+	t.Run("preflight rejects oversized nested filter fields", func(t *testing.T) {
+		config.MigrationMaxItems.Set(1)
+		sortBy := strings.Repeat(`"a",`, decodeBytesPerItem/16) + `"a"`
+		require.ErrorAs(t, checkFilterItemCount([]byte(`[{"title":"f","filters":{"sort_by":[`+sortBy+`]}}]`)), &limitErr)
+	})
+
+	t.Run("preflight rejects malformed filters", func(t *testing.T) {
+		var invalid *migration.ErrInvalidImportFile
+		require.ErrorAs(t, checkFilterItemCount([]byte(`[{"title":`)), &invalid)
+	})
 }

@@ -130,41 +130,54 @@ func reportMigrationFailure(u *user2.User, migratorKind string, ms migration.Mig
 	if m != nil {
 		migrationID = m.ID
 	}
-	log.Errorf("[Migration] Migration %d from %s for user %d failed. Error was: %s", migrationID, migratorKind, u.ID, err.Error())
+	// err itself stays for classification, a redacted error loses its type.
+	redacted := migration.RedactError(err)
+	log.Errorf("[Migration] Migration %d from %s for user %d failed. Error was: %s", migrationID, migratorKind, u.ID, redacted.Error())
+
+	// A panic here (e.g. the database is gone) would make the queue retry, re-running the whole import.
+	defer func() {
+		if r := recover(); r != nil {
+			log.Errorf("[Migration] Could not report failure of migration %d for user %d: %v", migrationID, u.ID, r)
+		}
+	}()
 
 	// One condition for both, so the status never shows an error the failure mail wouldn't have.
 	reportedToUs := config.SentryEnabled.GetBool() && shouldReportMigrationError(err)
-	failStatus := func() error { return migration.FailMigrationWithDetail(m, err.Error()) }
 
-	var nerr error
+	// Sentry and the status go first: neither needs the mail, and both outlive it failing.
 	if reportedToUs {
-		failStatus = func() error { return migration.FailMigration(m, migration.ErrorKindReported) }
-		nerr = notifications.Notify(u, &MigrationFailedReportedNotification{
-			MigratorName: ms.Name(),
-		})
 		failure := &migrationFailedError{
 			MigratorKind:  migratorKind,
-			OriginalError: err,
+			OriginalError: redacted,
 		}
 		sentry.WithScope(func(scope *sentry.Scope) {
 			errorreport.ApplyFingerprint(scope, err, migrationFingerprint(migratorKind, err)...)
 			sentry.CaptureException(failure)
 		})
-	} else {
-		nerr = notifications.Notify(u, &MigrationFailedNotification{
-			MigratorName: ms.Name(),
-			Error:        err,
-		})
-	}
-	if nerr != nil {
-		log.Errorf("[Migration] Could not send failed migration notification for migration %d to user %d, error was: %s", migrationID, u.ID, nerr.Error())
 	}
 
 	// Still need to finish the migration, otherwise restarting will not work
 	if m != nil {
-		if ferr := failStatus(); ferr != nil {
+		var ferr error
+		if reportedToUs {
+			ferr = migration.FailMigration(m, migration.ErrorKindReported)
+		} else {
+			ferr = migration.FailMigrationWithDetail(m, redacted.Error())
+		}
+		if ferr != nil {
 			log.Errorf("[Migration] Could not finish migration %d for user %d, error was: %s", m.ID, u.ID, ferr.Error())
 		}
+	}
+
+	var notification notifications.Notification = &MigrationFailedNotification{
+		MigratorName: ms.Name(),
+		Error:        redacted,
+	}
+	if reportedToUs {
+		notification = &MigrationFailedReportedNotification{MigratorName: ms.Name()}
+	}
+	if nerr := notifications.Notify(u, notification); nerr != nil {
+		log.Errorf("[Migration] Could not send failed migration notification for migration %d to user %d, error was: %s", migrationID, u.ID, nerr.Error())
 	}
 }
 

@@ -103,21 +103,25 @@ func (c *Client) DoMerge(ctx context.Context, method, path string, query url.Val
 }
 
 func (c *Client) do(ctx context.Context, method, path string, query url.Values, body, out any, contentType string) error {
+	if body == nil {
+		return c.send(ctx, method, path, query, nil, "", out)
+	}
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return fmt.Errorf("marshal body: %w", err)
+	}
+	return c.send(ctx, method, path, query, bytes.NewReader(buf), contentType, out)
+}
+
+// send performs a request with a pre-encoded body (nil for none) and decodes
+// a JSON response into out.
+func (c *Client) send(ctx context.Context, method, path string, query url.Values, body io.Reader, contentType string, out any) error {
 	full := c.BaseURL + apiBasePath + path
 	if len(query) > 0 {
 		full += "?" + query.Encode()
 	}
 
-	var bodyReader io.Reader
-	if body != nil {
-		buf, err := json.Marshal(body)
-		if err != nil {
-			return fmt.Errorf("marshal body: %w", err)
-		}
-		bodyReader = bytes.NewReader(buf)
-	}
-
-	req, err := http.NewRequestWithContext(ctx, method, full, bodyReader)
+	req, err := http.NewRequestWithContext(ctx, method, full, body)
 	if err != nil {
 		return fmt.Errorf("build request: %w", err)
 	}
@@ -187,21 +191,36 @@ func doList[T any](ctx context.Context, c *Client, path string, query url.Values
 // page (buckets, views), call doList instead: looping those re-fetches the full
 // set on every page and duplicates it.
 func doListAll[T any](ctx context.Context, c *Client, path string) ([]T, error) {
-	var all []T
-	page := 1
-	for {
+	return pageAll(func(page int) ([]T, int, error) {
 		q := url.Values{}
 		q.Set("page", strconv.Itoa(page))
 		q.Set("per_page", "50")
-		batch, totalPages, err := doList[T](ctx, c, path, q)
+		return doList[T](ctx, c, path, q)
+	})
+}
+
+// Bounds on server-driven paging, so a bogus total_pages cannot loop forever.
+const (
+	maxListPages = 1000
+	maxListItems = 50000
+)
+
+// pageAll calls fetch for page 1, 2, ... until the server's total_pages is
+// reached or a batch is empty. It errors once the page or item cap is hit.
+func pageAll[T any](fetch func(page int) (items []T, totalPages int, err error)) ([]T, error) {
+	var all []T
+	for page := 1; ; page++ {
+		batch, totalPages, err := fetch(page)
 		if err != nil {
 			return nil, err
 		}
 		all = append(all, batch...)
-		if page >= totalPages {
+		if len(batch) == 0 || page >= totalPages {
 			return all, nil
 		}
-		page++
+		if page >= maxListPages || len(all) >= maxListItems {
+			return nil, fmt.Errorf("list exceeds %d pages or %d items", maxListPages, maxListItems)
+		}
 	}
 }
 

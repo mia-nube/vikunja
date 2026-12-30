@@ -1,5 +1,6 @@
 import {readFile} from 'node:fs/promises'
 import {test, expect} from '../../support/fixtures'
+import {clickTaskAction} from '../../support/taskDetail'
 import {BucketFactory} from '../../factories/bucket'
 import {ProjectFactory} from '../../factories/project'
 import {TaskFactory} from '../../factories/task'
@@ -127,6 +128,17 @@ test.describe('Project View Kanban', () => {
 		await expect(page.locator('.kanban .bucket').first()).toContainText(data[0].title)
 	})
 
+	test('Loads more tasks into a bucket that is too short to scroll', async ({authenticatedPage: page}) => {
+		const tasks = await createTaskWithBuckets(buckets, 30)
+		await page.setViewportSize({
+			width: 1280,
+			height: 8000,
+		})
+		await page.goto('/projects/1/4')
+
+		await expect(page.locator('.kanban .bucket').first().locator('.tasks .task')).toHaveCount(tasks.length)
+	})
+
 	test('Can add a new task to a bucket', async ({authenticatedPage: page}) => {
 		await createTaskWithBuckets(buckets, 2)
 		await page.goto('/projects/1/4')
@@ -199,6 +211,105 @@ test.describe('Project View Kanban', () => {
 		await expect(page.locator('.kanban .bucket:nth-child(2) .tasks')).toContainText(tasks[0].title)
 	})
 
+	test('Hides when a card was last changed by default', async ({authenticatedPage: page}) => {
+		const [task] = await TaskFactory.create(1, {project_id: 1})
+		await TaskBucketFactory.create(1, {
+			task_id: task.id,
+			bucket_id: buckets[0].id,
+			project_view_id: buckets[0].project_view_id,
+		}, false)
+		await page.goto('/projects/1/4')
+
+		const card = page.locator('.kanban .task').filter({hasText: task.title})
+		await expect(card).toBeVisible()
+		await expect(card.locator('.updated')).toHaveCount(0)
+	})
+
+	test('Shows when a card was last changed when the setting is enabled', async ({authenticatedPage: page, apiContext, userToken}) => {
+		await updateUserSettings(apiContext, userToken, {
+			frontend_settings: {
+				show_kanban_card_updated: true,
+			},
+		})
+		const day = 86_400_000
+		const [task] = await TaskFactory.create(1, {
+			project_id: 1,
+			created: new Date(Date.now() - 10 * day).toISOString(),
+			updated: new Date(Date.now() - 2 * day).toISOString(),
+		})
+		await TaskBucketFactory.create(1, {
+			task_id: task.id,
+			bucket_id: buckets[0].id,
+			project_view_id: buckets[0].project_view_id,
+		}, false)
+		await page.goto('/projects/1/4')
+
+		const updated = page.locator('.kanban .task').filter({hasText: task.title}).locator('.updated')
+		await expect(updated).toContainText('2 days ago')
+
+		await updated.hover()
+		const tooltip = page.locator('.v-popper__popper.is-multiline')
+		await expect(tooltip).toContainText('Updated')
+		await expect(tooltip).toContainText('Created')
+	})
+
+	test('Expands a collapsed bucket while dragging a task over it', async ({authenticatedPage: page}) => {
+		const tasks = await createTaskWithBuckets(buckets)
+		await page.goto('/projects/1/4')
+
+		const targetBucket = page.locator(`.kanban .bucket[data-bucket-id="${buckets[1].id}"]`)
+		await targetBucket.locator('.bucket-header .dropdown.options .dropdown-trigger').click()
+		await targetBucket.locator('.bucket-header .dropdown-item').filter({hasText: 'Collapse'}).click()
+		await expect(targetBucket).toHaveClass(/is-collapsed/)
+
+		await page.locator('.kanban .bucket .tasks .task').filter({hasText: tasks[0].title}).first().hover()
+		await page.mouse.down()
+		const headerBox = await targetBucket.locator('.bucket-header').boundingBox()
+		await page.mouse.move(headerBox!.x + headerBox!.width / 2, headerBox!.y + headerBox!.height / 2, {steps: 10})
+		await expect(targetBucket).not.toHaveClass(/is-collapsed/)
+
+		const targetBox = await targetBucket.locator('.tasks').boundingBox()
+		await page.mouse.move(targetBox!.x + targetBox!.width / 2, targetBox!.y + 10, {steps: 10})
+		await page.mouse.up()
+
+		await expect(targetBucket.locator('.tasks')).toContainText(tasks[0].title)
+		await page.reload()
+		await expect(page.locator('.kanban .bucket:nth-child(2) .tasks')).toContainText(tasks[0].title)
+	})
+
+	test('Scrolls the board while dragging a task to a bucket off screen', async ({authenticatedPage: page}) => {
+		const moreBuckets = await BucketFactory.create(6, {
+			id: (i: number) => buckets.length + i,
+			project_view_id: 4,
+		}, false)
+		const lastBucket = moreBuckets[moreBuckets.length - 1]
+		const tasks = await createTaskWithBuckets(buckets)
+		await page.goto('/projects/1/4')
+
+		const board = page.locator('.kanban')
+		const boardBox = await board.boundingBox()
+		const nearRightEdge = {x: boardBox!.x + boardBox!.width - 60, y: boardBox!.y + boardBox!.height / 2}
+
+		await page.locator('.kanban .bucket .tasks .task').filter({hasText: tasks[0].title}).first().hover()
+		await page.mouse.down()
+		await page.mouse.move(nearRightEdge.x, nearRightEdge.y, {steps: 20})
+		await expect.poll(async () => {
+			// Native drag only fires dragover while the pointer moves.
+			await page.mouse.move(nearRightEdge.x + 1, nearRightEdge.y)
+			await page.mouse.move(nearRightEdge.x, nearRightEdge.y)
+			return board.evaluate(el => el.scrollLeft + el.clientWidth >= el.scrollWidth - 1)
+		}, {timeout: 10000}).toBe(true)
+
+		const lastBucketTasks = page.locator(`.kanban .bucket[data-bucket-id="${lastBucket.id}"] .tasks`)
+		const targetBox = await lastBucketTasks.boundingBox()
+		await page.mouse.move(targetBox!.x + targetBox!.width / 2, targetBox!.y + 10, {steps: 10})
+		await page.mouse.up()
+
+		await expect(lastBucketTasks).toContainText(tasks[0].title)
+		await page.reload()
+		await expect(page.locator(`.kanban .bucket[data-bucket-id="${lastBucket.id}"] .tasks`)).toContainText(tasks[0].title)
+	})
+
 	test('Recurring task dropped on done bucket moves back to the default bucket', async ({authenticatedPage: page}) => {
 		// Reproduces https://github.com/go-vikunja/vikunja/issues/2618
 		const projects = await ProjectFactory.create(1)
@@ -252,7 +363,7 @@ test.describe('Project View Kanban', () => {
 		await expect(page).toHaveURL(new RegExp(`/tasks/${tasks[0].id}`), {timeout: 1000})
 	})
 
-	test('Should mark a task done when ctrl-clicking its card', async ({authenticatedPage: page, apiContext, userToken}) => {
+	test('Should mark a task done when ctrl-clicking its kanban card title', async ({authenticatedPage: page, apiContext, userToken}) => {
 		const [task] = await createTaskWithBuckets(buckets, 1)
 		await page.goto('/projects/1/4')
 
@@ -262,12 +373,12 @@ test.describe('Project View Kanban', () => {
 		const update = page.waitForResponse(r =>
 			new URL(r.url()).pathname.endsWith(`/tasks/${task.id}`) && r.request().method() === 'PATCH',
 		)
-		// The title link stops ctrl-click propagation, so click the card body.
-		await card.locator('.task-id').click({modifiers: ['ControlOrMeta']})
+		await card.getByRole('link', {name: task.title}).click({modifiers: ['ControlOrMeta']})
 		expect((await update).ok()).toBeTruthy()
 
 		await expect(card.locator('.kanban-card__done')).toBeVisible()
 		await expect(page).toHaveURL(/\/projects\/1\/4/)
+		expect(page.context().pages()).toHaveLength(1)
 
 		const stored = await apiContext.get(`tasks/${task.id}`, {
 			headers: {Authorization: `Bearer ${userToken}`},
@@ -313,7 +424,6 @@ test.describe('Project View Kanban', () => {
 		const update = page.waitForResponse(r =>
 			new URL(r.url()).pathname.endsWith(`/tasks/${task.id}`) && r.request().method() === 'PATCH',
 		)
-		// The title link stops ctrl-click propagation, so click the card body.
 		await card.locator('.task-id').click({modifiers: ['ControlOrMeta']})
 		expect((await update).ok()).toBeTruthy()
 
@@ -356,7 +466,7 @@ test.describe('Project View Kanban', () => {
 		await expect(page.locator('.kanban .bucket .tasks .task').filter({hasText: task.title})).toBeVisible()
 		await page.locator('.kanban .bucket .tasks .task').filter({hasText: task.title}).click()
 
-		await page.locator('.task-view .action-buttons .button', {timeout: 3000}).filter({hasText: /^Move$/}).click()
+		await clickTaskAction(page, 'Move')
 		const multiselectInput = page.locator('.task-view .content.details .field .multiselect.control .input-wrapper input')
 		await expect(multiselectInput).toBeVisible({timeout: 5000})
 		await multiselectInput.click()
@@ -380,24 +490,52 @@ test.describe('Project View Kanban', () => {
 		await expect(page.locator('.project-kanban .filter-container .base-button')).toBeVisible()
 	})
 
-	test('Should remove a task from the board when deleting it', async ({authenticatedPage: page}) => {
+	test('Should remove a task from the board when deleting it', async ({
+		authenticatedPage: page,
+		apiContext,
+		userToken,
+	}) => {
 		const {task, view} = await createSingleTaskInBucket(5)
 		await page.goto(`/projects/1/${view.id}`)
 
 		await expect(page.locator('.kanban .bucket .tasks .task').filter({hasText: task.title})).toBeVisible()
 		await page.locator('.kanban .bucket .tasks .task').filter({hasText: task.title}).click()
-		await expect(page.locator('.task-view .action-buttons .button').filter({hasText: 'Delete'})).toBeVisible()
-		await page.locator('.task-view .action-buttons .button').filter({hasText: 'Delete'}).click()
-		await expect(page.locator('dialog[open] .modal-content .modal-header')).toContainText('Delete this task')
-		await page.locator('dialog[open] .modal-content .actions .button').filter({hasText: 'Do it!'}).click()
+		await clickTaskAction(page, 'Delete')
 
-		await expect(page.locator('.global-notification')).toContainText('Success')
+		await expect(page.locator('.global-notification')).toContainText('The task has been moved to the trash.')
 
 		await page.goBack()
 		const bucketCount = await page.locator('.kanban .bucket').count()
 		for (let i = 0; i < bucketCount; i++) {
 			await expect(page.locator('.kanban .bucket').nth(i)).not.toContainText(task.title)
 		}
+
+		const stored = await apiContext.get(`tasks/${task.id}`, {headers: {Authorization: `Bearer ${userToken}`}})
+		expect(stored.status()).toBe(404)
+		expect((await stored.json()).code).toBe(4040)
+	})
+
+	test('Undo after deleting a task puts its card back on the board', async ({
+		authenticatedPage: page,
+		apiContext,
+		userToken,
+	}) => {
+		const {task, view} = await createSingleTaskInBucket()
+		await page.goto(`/projects/1/${view.id}`)
+
+		const card = page.locator('.kanban .bucket .tasks .task').filter({hasText: task.title})
+		await card.click()
+		await clickTaskAction(page, 'Delete')
+		await expect(page).toHaveURL(new RegExp(`/projects/1/${view.id}$`))
+		await expect(page.locator('.kanban .bucket:nth-child(1) .tasks')).toBeVisible()
+		await expect(card).toHaveCount(0)
+
+		const toast = page.locator('.global-notification').filter({hasText: 'moved to the trash'})
+		await toast.getByRole('button', {name: 'Undo'}).click()
+
+		await expect(page.locator('.kanban .bucket:nth-child(1) .tasks')).toContainText(task.title)
+		const stored = await apiContext.get(`tasks/${task.id}`, {headers: {Authorization: `Bearer ${userToken}`}})
+		expect(stored.status()).toBe(200)
 	})
 
 	test('Should show a task description icon if the task has a description', async ({authenticatedPage: page}) => {
@@ -549,5 +687,39 @@ test.describe('Project View Kanban', () => {
 		const limitSpan = page.locator('.kanban .bucket .bucket-header span.limit').first()
 		await expect(limitSpan).toBeVisible()
 		await expect(limitSpan).toContainText('2/10')
+	})
+
+	test('Should mark overdue cards with an icon, not only by color', async ({authenticatedPage: page}) => {
+		const [task] = await TaskFactory.create(1, {
+			project_id: 1,
+			due_date: new Date(Date.now() - 3 * 86_400_000).toISOString(),
+		})
+		await TaskBucketFactory.create(1, {
+			task_id: task.id,
+			bucket_id: buckets[0].id,
+			project_view_id: buckets[0].project_view_id,
+		})
+		await page.goto('/projects/1/4')
+
+		const dueDate = page.locator('.kanban .kanban-card').filter({hasText: task.title}).locator('.due-date')
+		await expect(dueDate.locator('.overdue-indicator svg')).toBeVisible()
+		await expect(dueDate.locator('.overdue-indicator')).toContainText('Overdue')
+	})
+
+	test('Should mark a full bucket with an icon, not only by color', async ({authenticatedPage: page}) => {
+		await createTaskWithBuckets(buckets, 2)
+		await page.goto('/projects/1/4')
+
+		const bucketDropdown = page.locator('.kanban .bucket .bucket-header .dropdown.options').first()
+		await bucketDropdown.locator('.dropdown-trigger').click()
+		await bucketDropdown.locator('.dropdown-menu .dropdown-item').filter({hasText: 'Limit: Not Set'}).click()
+		await bucketDropdown.locator('.dropdown-menu .field input.input').fill('2')
+		await bucketDropdown.locator('.dropdown-menu .field .control .button').click()
+		await expect(page.locator('.global-notification')).toContainText('Success')
+
+		const limitSpan = page.locator('.kanban .bucket .bucket-header span.limit').first()
+		await expect(limitSpan).toContainText('2/2')
+		await expect(limitSpan.locator('svg')).toBeVisible()
+		await expect(limitSpan).toContainText('Limit reached')
 	})
 })

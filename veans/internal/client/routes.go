@@ -16,7 +16,16 @@
 
 package client
 
-import "context"
+import (
+	"context"
+	"slices"
+)
+
+func (c *Client) CanSetTaskReferences(ctx context.Context) bool {
+	var out APIToken
+	return c.Do(ctx, "GET", "/token/test", nil, nil, &out) == nil &&
+		slices.Contains(out.Permissions["tasks_references"], "update")
+}
 
 // RouteGroup mirrors models.APITokenRoute on the wire — the per-action
 // detail object is opaque to us.
@@ -59,12 +68,14 @@ func PermissionsForBot(routes map[string]RouteGroup) map[string][]string {
 			"views_buckets_delete", "views_buckets_tasks", "views_buckets_tasks_update",
 			"views_buckets_put", "views_buckets_post", "views_buckets_tasks_put",
 		},
-		"projects_views":  {"read_one", "read_all"},
-		"labels":          {"read_one", "read_all", "create", "update", "delete"},
-		"tasks_comments":  {"read_one", "read_all", "create", "update", "delete"},
-		"tasks_relations": {"create", "delete"},
-		"tasks_assignees": {"read_all", "create", "delete", "update_bulk"},
-		"tasks_labels":    {"create", "delete", "read_all", "update_bulk"},
+		"projects_views":    {"read_one", "read_all"},
+		"labels":            {"read_one", "read_all", "create", "update", "delete"},
+		"tasks_comments":    {"read_one", "read_all", "create", "update", "delete"},
+		"tasks_references":  {"update"},
+		"tasks_relations":   {"create", "delete"},
+		"tasks_assignees":   {"read_all", "create", "delete", "update_bulk"},
+		"tasks_labels":      {"create", "delete", "read_all", "update_bulk"},
+		"tasks_attachments": {"read_one", "read_all", "create"},
 	}
 	out := map[string][]string{}
 	for group, actions := range wanted {

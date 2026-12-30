@@ -23,7 +23,12 @@ import (
 	"testing"
 	"time"
 
+	"code.vikunja.io/api/pkg/config"
 	"code.vikunja.io/api/pkg/db"
+	"code.vikunja.io/api/pkg/events"
+	"code.vikunja.io/api/pkg/mail"
+	"code.vikunja.io/api/pkg/modules/keyvalue"
+	"code.vikunja.io/api/pkg/notifications"
 	"code.vikunja.io/api/pkg/utils"
 
 	"github.com/stretchr/testify/assert"
@@ -73,6 +78,48 @@ func TestCreateBotUser(t *testing.T) {
 		assert.Equal(t, StatusActive, bot.Status)
 		assert.Empty(t, bot.Email)
 		assert.Empty(t, bot.Password)
+	})
+	t.Run("only username and name are taken from the input", func(t *testing.T) {
+		db.LoadAndAssertFixtures(t)
+		s := db.NewSession()
+		defer s.Close()
+
+		owner, err := GetUserByID(s, 1)
+		require.NoError(t, err)
+
+		bot, err := CreateBotUser(s, &User{
+			Username:     "bot-privileged",
+			Name:         "Privileged",
+			IsAdmin:      true,
+			ExportFileID: 1,
+			PendingEmail: "bot@example.com",
+			Subject:      "sub",
+		}, owner)
+		require.NoError(t, err)
+		require.NoError(t, s.Commit())
+		assert.Equal(t, "Privileged", bot.Name)
+		db.AssertExists(t, "users", map[string]interface{}{
+			"id":             bot.ID,
+			"is_admin":       false,
+			"export_file_id": 0,
+			"pending_email":  "",
+			"subject":        "",
+		}, false)
+	})
+	t.Run("keeps the requested language", func(t *testing.T) {
+		db.LoadAndAssertFixtures(t)
+		s := db.NewSession()
+		defer s.Close()
+
+		owner, err := GetUserByID(s, 1)
+		require.NoError(t, err)
+
+		bot, err := CreateBotUser(s, &User{
+			Username: "bot-polyglot",
+			Language: "de-DE",
+		}, owner)
+		require.NoError(t, err)
+		assert.Equal(t, "de-DE", bot.Language)
 	})
 	t.Run("empty username", func(t *testing.T) {
 		db.LoadAndAssertFixtures(t)
@@ -410,6 +457,66 @@ func TestCheckUserCredentials(t *testing.T) {
 		require.Error(t, err)
 		assert.True(t, IsErrWrongUsernameOrPassword(err))
 	})
+	t.Run("locks account after 10 wrong passwords", func(t *testing.T) {
+		db.LoadAndAssertFixtures(t)
+		u := &User{ID: 1}
+		key := u.GetFailedPasswordAttemptsKey()
+		// keyvalue store is process-global; reset counter between runs.
+		_ = keyvalue.Del(key)
+		gen := sessionAuthGeneration(t, u.ID)
+		events.ClearDispatchedEvents()
+		notifications.Fake()
+		t.Cleanup(notifications.Unfake)
+
+		for i := range 10 {
+			s := db.NewSession()
+			_, err := CheckUserCredentials(context.Background(), s, &Login{Username: "user1", Password: "wrong"})
+			require.True(t, IsErrWrongUsernameOrPassword(err), "attempt %d: got %v", i+1, err)
+			// Login handlers roll back on failure; the lockout must survive that.
+			require.NoError(t, s.Rollback())
+			require.NoError(t, s.Close())
+		}
+
+		s := db.NewSession()
+		defer s.Close()
+		_, err := CheckUserCredentials(context.Background(), s, &Login{Username: "user1", Password: "12345678"})
+		require.Error(t, err)
+		assert.True(t, IsErrAccountLocked(err), "expected ErrAccountLocked, got: %v", err)
+		assert.Equal(t, gen+2, sessionAuthGeneration(t, u.ID))
+
+		locked := events.GetDispatchedEvents((&AccountLockedEvent{}).Name())
+		require.Len(t, locked, 1)
+		assert.Equal(t, &AccountLockedEvent{UserID: u.ID}, locked[0])
+		notifications.AssertSent(t, &AccountLockedAfterInvalidPasswordNotification{})
+
+		tokens, err := getTokensForKind(s, u, TokenPasswordReset)
+		require.NoError(t, err)
+		assert.NotEmpty(t, tokens)
+
+		_, exists, err := keyvalue.Get(key)
+		require.NoError(t, err)
+		assert.False(t, exists, "counter must be cleared so a reset account isn't relocked by the next typo")
+	})
+	t.Run("does not count wrong passwords on a locked account", func(t *testing.T) {
+		db.LoadAndAssertFixtures(t)
+		u := &User{ID: 1}
+		key := u.GetFailedPasswordAttemptsKey()
+		_ = keyvalue.Del(key)
+
+		s := db.NewSession()
+		defer s.Close()
+		require.NoError(t, u.SetStatus(s, StatusAccountLocked))
+		require.NoError(t, s.Commit())
+
+		s2 := db.NewSession()
+		defer s2.Close()
+		_, err := CheckUserCredentials(context.Background(), s2, &Login{Username: "user1", Password: "wrong"})
+		require.True(t, IsErrAccountLocked(err))
+
+		_, exists, err := keyvalue.Get(key)
+		require.NoError(t, err)
+		assert.False(t, exists)
+	})
 	t.Run("nonexistant user", func(t *testing.T) {
 		db.LoadAndAssertFixtures(t)
 		s := db.NewSession()
@@ -454,6 +561,8 @@ func TestCheckUserCredentials(t *testing.T) {
 		_, err := CheckUserCredentials(context.Background(), s, &Login{Username: "user17", Password: "12345678"})
 		require.Error(t, err)
 		assert.True(t, IsErrAccountDisabled(err))
+		_, err = CheckUserCredentials(context.Background(), s, &Login{Username: "user17", Password: "wrong"})
+		require.True(t, IsErrAccountDisabled(err))
 	})
 	t.Run("locked user", func(t *testing.T) {
 		db.LoadAndAssertFixtures(t)
@@ -683,6 +792,36 @@ func TestUpdateUserPassword(t *testing.T) {
 	})
 }
 
+func TestPasswordResetOnlyNewestTokenWorks(t *testing.T) {
+	db.LoadAndAssertFixtures(t)
+	s := db.NewSession()
+	defer s.Close()
+
+	defer config.MailerEnabled.Set(config.MailerEnabled.GetBool())
+	config.MailerEnabled.Set(true)
+	defer mail.ResetSent()
+
+	user, err := GetUserWithEmail(s, &User{ID: 1})
+	require.NoError(t, err)
+	request := func() string {
+		mail.ResetSent()
+		require.NoError(t, RequestUserPasswordResetToken(s, user))
+		return tokenFromSentMail(t, "userPasswordReset")
+	}
+	first := request()
+	second := request()
+	// The password change notification reads users from another SQLite connection.
+	config.MailerEnabled.Set(false)
+
+	reset := &PasswordReset{Token: first, NewPassword: "new-password"}
+	_, err = ResetPassword(s, reset)
+	require.ErrorAs(t, err, &ErrInvalidPasswordResetToken{})
+
+	reset.Token = second
+	_, err = ResetPassword(s, reset)
+	require.NoError(t, err)
+}
+
 func TestUserPasswordReset(t *testing.T) {
 	t.Run("normal", func(t *testing.T) {
 		db.LoadAndAssertFixtures(t)
@@ -850,6 +989,28 @@ func TestCleanupOldTokens(t *testing.T) {
 		db.AssertMissing(t, "user_tokens", map[string]interface{}{"id": withPending.ID})
 		db.AssertExists(t, "user_tokens", map[string]interface{}{"id": withoutPending.ID}, false)
 	})
+	t.Run("deletes tokens just over a day old when the server is behind UTC", func(t *testing.T) {
+		loc, err := time.LoadLocation("America/New_York")
+		require.NoError(t, err)
+		originalLocal := time.Local                      //nolint:gosmopolitan // simulates a server behind UTC
+		time.Local = loc                                 //nolint:gosmopolitan // simulates a server behind UTC
+		t.Cleanup(func() { time.Local = originalLocal }) //nolint:gosmopolitan // restores the real zone
+
+		db.LoadAndAssertFixtures(t)
+		s := db.NewSession()
+		defer s.Close()
+
+		token, err := generateToken(s, &User{ID: 1}, TokenPasswordReset)
+		require.NoError(t, err)
+		_, err = s.ID(token.ID).Cols("created").Update(&Token{Created: time.Now().Add(-25 * time.Hour)})
+		require.NoError(t, err)
+
+		_, err = CleanupOldTokens(s)
+		require.NoError(t, err)
+		require.NoError(t, s.Commit())
+
+		db.AssertMissing(t, "user_tokens", map[string]interface{}{"id": token.ID})
+	})
 	t.Run("does not delete email confirm tokens", func(t *testing.T) {
 		db.LoadAndAssertFixtures(t)
 		s := db.NewSession()
@@ -871,6 +1032,30 @@ func TestCleanupOldTokens(t *testing.T) {
 			"kind": TokenEmailConfirm,
 		}, false)
 	})
+}
+
+func TestAccountDeletionOnlyNewestTokenWorks(t *testing.T) {
+	db.LoadAndAssertFixtures(t)
+	s := db.NewSession()
+	defer s.Close()
+
+	defer config.MailerEnabled.Set(config.MailerEnabled.GetBool())
+	config.MailerEnabled.Set(true)
+	defer mail.ResetSent()
+
+	user, err := GetUserWithEmail(s, &User{ID: 1})
+	require.NoError(t, err)
+	request := func() string {
+		mail.ResetSent()
+		require.NoError(t, RequestDeletion(s, user))
+		return tokenFromSentMail(t, "accountDeletionConfirm")
+	}
+	first := request()
+	second := request()
+
+	err = ConfirmDeletion(s, user, first)
+	require.ErrorAs(t, err, &ErrInvalidDeletionToken{})
+	require.NoError(t, ConfirmDeletion(s, user, second))
 }
 
 func TestConfirmDeletion(t *testing.T) {
@@ -1056,4 +1241,245 @@ func TestGetUserForAuthChecksBotOwner(t *testing.T) {
 	assert.True(t, IsErrAccountDisabled(err), "by id: got %v", err)
 	_, err = GetUserByUsernameForAuth(s, "bot-owner-a-assistant")
 	assert.True(t, IsErrAccountDisabled(err), "by username: got %v", err)
+}
+
+func TestGetUserBotOwner(t *testing.T) {
+	t.Run("by id", func(t *testing.T) {
+		db.LoadAndAssertFixtures(t)
+		s := db.NewSession()
+		defer s.Close()
+
+		bot, err := GetUserByID(s, 23)
+		require.NoError(t, err)
+		require.NotNil(t, bot.BotOwner)
+		assert.Equal(t, int64(21), bot.BotOwner.ID)
+		assert.Equal(t, "user_bot_owner_a", bot.BotOwner.Username)
+		assert.Empty(t, bot.BotOwner.Email)
+	})
+	t.Run("batch", func(t *testing.T) {
+		db.LoadAndAssertFixtures(t)
+		s := db.NewSession()
+		defer s.Close()
+
+		users, err := GetUsersByIDs(s, []int64{1, 23, 24, 25})
+		require.NoError(t, err)
+		require.Len(t, users, 4)
+		assert.Nil(t, users[1].BotOwner)
+		for botID, ownerID := range map[int64]int64{23: 21, 24: 22, 25: 21} {
+			require.NotNil(t, users[botID].BotOwner, "bot %d", botID)
+			assert.Equal(t, ownerID, users[botID].BotOwner.ID, "bot %d", botID)
+			assert.Empty(t, users[botID].BotOwner.Email, "bot %d", botID)
+		}
+	})
+	t.Run("human has none", func(t *testing.T) {
+		db.LoadAndAssertFixtures(t)
+		s := db.NewSession()
+		defer s.Close()
+
+		u, err := GetUserByID(s, 1)
+		require.NoError(t, err)
+		assert.Nil(t, u.BotOwner)
+
+		j, err := json.Marshal(u)
+		require.NoError(t, err)
+		assert.NotContains(t, string(j), "bot_owner")
+	})
+	t.Run("disabled owner is still attached", func(t *testing.T) {
+		db.LoadAndAssertFixtures(t)
+		s := db.NewSession()
+		defer s.Close()
+
+		require.NoError(t, SetUserStatus(s, &User{ID: 21}, StatusDisabled))
+
+		bot, err := GetUserByID(s, 23)
+		require.NoError(t, err)
+		require.NotNil(t, bot.BotOwner)
+		assert.Equal(t, int64(21), bot.BotOwner.ID)
+
+		users, err := GetUsersByIDs(s, []int64{25})
+		require.NoError(t, err)
+		require.NotNil(t, users[25].BotOwner)
+		assert.Equal(t, int64(21), users[25].BotOwner.ID)
+	})
+	t.Run("locked owner is still attached", func(t *testing.T) {
+		db.LoadAndAssertFixtures(t)
+		s := db.NewSession()
+		defer s.Close()
+
+		require.NoError(t, SetUserStatus(s, &User{ID: 22}, StatusAccountLocked))
+
+		bot, err := GetUserByID(s, 24)
+		require.NoError(t, err)
+		require.NotNil(t, bot.BotOwner)
+		assert.Equal(t, int64(22), bot.BotOwner.ID)
+	})
+	t.Run("missing owner", func(t *testing.T) {
+		db.LoadAndAssertFixtures(t)
+		s := db.NewSession()
+		defer s.Close()
+
+		_, err := s.ID(24).Cols("bot_owner_id").Update(&User{BotOwnerID: 999999})
+		require.NoError(t, err)
+
+		bot, err := GetUserByID(s, 24)
+		require.NoError(t, err)
+		assert.Nil(t, bot.BotOwner)
+	})
+	t.Run("does not leak into the memo", func(t *testing.T) {
+		db.LoadAndAssertFixtures(t)
+		s := db.NewSession()
+		defer s.Close()
+
+		first, err := GetUserByID(s, 23)
+		require.NoError(t, err)
+		first.BotOwner.Name = "mutated"
+
+		second, err := GetUserByID(s, 23)
+		require.NoError(t, err)
+		assert.NotEqual(t, "mutated", second.BotOwner.Name)
+
+		owner, err := GetUserByID(s, 21)
+		require.NoError(t, err)
+		assert.NotEqual(t, "mutated", owner.Name)
+	})
+}
+
+func TestStatusWritesKeepConcurrentDisable(t *testing.T) {
+	statusOf := func(t *testing.T, id int64) Status {
+		s := db.NewSession()
+		defer s.Close()
+		u := &User{}
+		has, err := s.ID(id).Get(u)
+		require.NoError(t, err)
+		require.True(t, has)
+		return u.Status
+	}
+	disable := func(t *testing.T, id int64) {
+		s := db.NewSession()
+		defer s.Close()
+		require.NoError(t, SetUserStatus(s, &User{ID: id}, StatusDisabled))
+		require.NoError(t, s.Commit())
+	}
+
+	t.Run("lockAccount does not overwrite a disabled account", func(t *testing.T) {
+		db.LoadAndAssertFixtures(t)
+		stale := &User{ID: 1, Username: "user1", Email: "user1@example.com", Status: StatusActive}
+		key := stale.GetFailedPasswordAttemptsKey()
+		disable(t, 1)
+
+		lockAccount(stale, key, &AccountLockedAfterInvalidPasswordNotification{User: stale})
+
+		assert.Equal(t, StatusDisabled, statusOf(t, 1))
+		db.AssertMissing(t, "user_tokens", map[string]interface{}{"user_id": 1, "kind": TokenPasswordReset})
+	})
+	t.Run("lockAccount locks an active account", func(t *testing.T) {
+		db.LoadAndAssertFixtures(t)
+		u := &User{ID: 1, Username: "user1", Email: "user1@example.com", Status: StatusActive}
+
+		lockAccount(u, u.GetFailedPasswordAttemptsKey(), &AccountLockedAfterInvalidPasswordNotification{User: u})
+
+		assert.Equal(t, StatusAccountLocked, statusOf(t, 1))
+	})
+	t.Run("password reset unlocks a locked account", func(t *testing.T) {
+		db.LoadAndAssertFixtures(t)
+		s := db.NewSession()
+		defer s.Close()
+		require.NoError(t, (&User{ID: 3}).SetStatus(s, StatusAccountLocked))
+		_, err := ResetPassword(s, &PasswordReset{Token: "passwordresettesttoken", NewPassword: "12345678"})
+		require.NoError(t, err)
+		require.NoError(t, s.Commit())
+
+		assert.Equal(t, StatusActive, statusOf(t, 3))
+	})
+	t.Run("UpdateUser does not write a stale status", func(t *testing.T) {
+		db.LoadAndAssertFixtures(t)
+		disable(t, 1)
+
+		s := db.NewSession()
+		defer s.Close()
+		_, err := UpdateUser(s, &User{ID: 1, Name: "renamed", Status: StatusActive}, false)
+		require.True(t, err == nil || IsErrUserStatusError(err))
+		require.NoError(t, s.Commit())
+
+		assert.Equal(t, StatusDisabled, statusOf(t, 1))
+	})
+}
+
+func TestCredentialChangesRevokeTokens(t *testing.T) {
+	for _, mode := range []string{"password", "reset", "email", "confirm", "update", "registration"} {
+		t.Run(mode, func(t *testing.T) {
+			db.LoadAndAssertFixtures(t)
+			s := db.NewSession()
+			defer s.Close()
+			u := &User{ID: 1, PendingEmail: "pending@example.com"}
+			if mode == "registration" {
+				u.ID = 5
+				u.PendingEmail = ""
+			}
+			_, err := s.ID(u.ID).Cols("pending_email").Update(u)
+			require.NoError(t, err)
+			confirm, err := generateToken(s, u, TokenEmailConfirm)
+			require.NoError(t, err)
+			reset, err := generateToken(s, u, TokenPasswordReset)
+			require.NoError(t, err)
+			switch mode {
+			case "password", "registration":
+				err = UpdateUserPassword(s, u, "new-password")
+			case "reset":
+				_, err = ResetPassword(s, &PasswordReset{Token: reset.ClearTextToken, NewPassword: "new-password"})
+			case "email":
+				defer config.MailerEnabled.Set(config.MailerEnabled.GetBool())
+				config.MailerEnabled.Set(false)
+				err = UpdateEmail(s, &EmailUpdate{User: u, NewEmail: "direct@example.com"})
+			case "confirm":
+				err = ConfirmEmail(s, &EmailConfirm{Token: confirm.ClearTextToken})
+			case "update":
+				_, err = UpdateUser(s, &User{ID: u.ID, Email: "updated@example.com"}, false)
+			}
+			require.NoError(t, err)
+			remaining, err := getToken(s, reset.ClearTextToken, TokenPasswordReset)
+			require.NoError(t, err)
+			require.Nil(t, remaining)
+			if mode == "email" {
+				return
+			}
+			remaining, err = getToken(s, confirm.ClearTextToken, TokenEmailConfirm)
+			require.NoError(t, err)
+			if mode == "registration" {
+				require.NotNil(t, remaining)
+				return
+			}
+			require.Nil(t, remaining)
+			updated, err := GetUserByID(s, u.ID)
+			require.NoError(t, err)
+			require.Empty(t, updated.PendingEmail)
+		})
+	}
+}
+
+func TestLocalPasswordDisabled(t *testing.T) {
+	db.LoadAndAssertFixtures(t)
+	s := db.NewSession()
+	defer s.Close()
+	defer config.AuthLocalEnabled.Set(config.AuthLocalEnabled.GetBool())
+	config.AuthLocalEnabled.Set(false)
+	_, err := CheckUserCredentials(context.Background(), s, &Login{Username: "user1", Password: "12345678"})
+	require.True(t, IsErrWrongUsernameOrPassword(err))
+}
+
+func TestFuzzyEmailDiscovery(t *testing.T) {
+	db.LoadAndAssertFixtures(t)
+	s := db.NewSession()
+	defer s.Close()
+	for query, want := range map[string]int{"@example.com": 0, "user1@example.com": 0, "user7@example.com": 1, "user2,user2@example.com": 1} {
+		users, err := ListUsers(s, query, &User{ID: 1}, &ProjectUserOpts{MatchFuzzily: true})
+		require.NoError(t, err)
+		if query == "user2,user2@example.com" {
+			require.NotEmpty(t, users)
+			require.Equal(t, int64(2), users[0].ID)
+			require.Empty(t, users[0].Email)
+			continue
+		}
+		require.Len(t, users, want, query)
+	}
 }

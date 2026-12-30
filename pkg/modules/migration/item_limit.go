@@ -28,12 +28,23 @@ func MaxItems() int64 {
 	return 100000
 }
 
+func MaxCSVRows() int64 {
+	if maxRows := config.MigrationMaxCSVRows.GetInt64(); maxRows > 0 {
+		return maxRows
+	}
+	return 100000
+}
+
 func CheckItemCount(count int64) error {
 	if maxItems := MaxItems(); count > maxItems {
 		return &ErrImportItemLimitExceeded{MaxItems: maxItems}
 	}
 	return nil
 }
+
+// Each imported task gets a position row in every view.
+const maxViewsPerProject = 25
+const maxImportedBucketsPerView = 500
 
 func CheckItemLimit(str []*models.ProjectWithTasksAndBuckets) error {
 	var count int64
@@ -43,11 +54,34 @@ func CheckItemLimit(str []*models.ProjectWithTasksAndBuckets) error {
 			if p == nil {
 				continue
 			}
-			count += 1 + int64(len(p.Buckets)) + int64(len(p.Tasks))
+			views := int64(len(p.Views))
+			if views > maxViewsPerProject {
+				return &ErrImportTooManyViews{MaxViews: maxViewsPerProject}
+			}
+			count += 1 + int64(len(p.Buckets)) + int64(len(p.Tasks)) + views
 			if err := CheckItemCount(count); err != nil {
 				return err
 			}
-			if err := countTasks(p.Tasks, &count); err != nil {
+			buckets := make(map[int64]int)
+			for _, bucket := range p.Buckets {
+				if bucket == nil {
+					continue
+				}
+				var viewID int64
+				if views > 0 {
+					viewID = bucket.ProjectViewID
+				}
+				buckets[viewID]++
+				if buckets[viewID] > maxImportedBucketsPerView {
+					return models.ErrTooManyBuckets{ProjectViewID: viewID, Max: maxImportedBucketsPerView}
+				}
+			}
+			tasks, err := countTasks(p.Tasks, &count)
+			if err != nil {
+				return err
+			}
+			count += tasks * views
+			if err := CheckItemCount(count); err != nil {
 				return err
 			}
 			if err := walk(p.ChildProjects); err != nil {
@@ -60,7 +94,8 @@ func CheckItemLimit(str []*models.ProjectWithTasksAndBuckets) error {
 }
 
 // countTasks mirrors the queueing in createProjectWithEverything, so nested related tasks count too.
-func countTasks(tasks []*models.TaskWithComments, count *int64) error {
+// Returns how many tasks will be created.
+func countTasks(tasks []*models.TaskWithComments, count *int64) (int64, error) {
 	queued := make([]*models.Task, 0, len(tasks))
 	queuedIDs := make(map[int64]bool, len(tasks))
 	for _, t := range tasks {
@@ -97,8 +132,8 @@ func countTasks(tasks []*models.TaskWithComments, count *int64) error {
 		}
 		// Also stops a pointer cycle among id-less related tasks.
 		if err := CheckItemCount(*count); err != nil {
-			return err
+			return 0, err
 		}
 	}
-	return nil
+	return int64(len(queued)), nil
 }

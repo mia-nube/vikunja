@@ -43,13 +43,16 @@
 						v-model="newTaskRelation.task"
 						v-focus
 						:placeholder="$t('task.relation.searchPlaceholder')"
-						:loading="taskQuery.isFetching.value"
+						:loading="isSearching"
 						:search-results="mappedFoundTasks"
+						:show-empty="true"
 						label="title"
 						:creatable="true"
+						:create-pinned="true"
 						:create-placeholder="$t('task.relation.createPlaceholder')"
 						@search="findTasks"
 						@create="createAndRelateTask"
+						@focusin="suggestionsRequested = true"
 					>
 						<template #searchResult="{option: task}">
 							<span
@@ -122,7 +125,7 @@
 						<FancyCheckbox
 							:model-value="task.done ?? false"
 							class="task-done-checkbox"
-							@update:modelValue="toggleTaskDone({...task, done: $event})"
+							@update:modelValue="markAsDone(task, $event)"
 						/>
 						<RouterLink
 							:to="{ name: route.name as string, params: { id: task.id }, state: { backdropView: route.fullPath } }"
@@ -190,7 +193,7 @@ import {useRoute} from 'vue-router'
 
 import {useTasks} from '@/composables/useTasks'
 import {useDelayedLoading} from '@/composables/useDelayedLoading'
-import {useCreateTaskRelationMutation, useDeleteTaskRelationMutation, useUpdateTaskMutation} from '@/client/queries/taskMutations'
+import {useCreateTaskRelationMutation, useDeleteTaskRelationMutation} from '@/client/queries/taskMutations'
 import {createTaskDraft, getTaskIdentifier} from '@/helpers/task'
 import type {Task as ITask} from '@/client/generated'
 import type {TaskRelation as ITaskRelation} from '@/client/generated'
@@ -203,11 +206,12 @@ import Multiselect from '@/components/input/Multiselect.vue'
 import FancyCheckbox from '@/components/input/FancyCheckbox.vue'
 import QuickAddMagic from '@/components/tasks/partials/QuickAddMagic.vue'
 
-import {error, success} from '@/message'
+import {error} from '@/message'
 import {useQuickAddTask} from '@/composables/useQuickAddTask'
 import {useProjects} from '@/composables/useProjects'
 import {useAuthStore} from '@/stores/auth'
-import {playPopSound} from '@/helpers/playPop'
+import {notifyTaskCompletion} from '@/components/tasks/notifyTaskCompletion'
+import {useTaskCompletion} from '@/composables/useTaskCompletion'
 
 const props = withDefaults(defineProps<{
 	taskId: number,
@@ -221,7 +225,7 @@ const props = withDefaults(defineProps<{
 })
 
 const {createNewTask} = useQuickAddTask()
-const updateTask = useUpdateTaskMutation()
+const {setDone} = useTaskCompletion()
 const projectList = useProjects()
 const authStore = useAuthStore()
 const route = useRoute()
@@ -248,6 +252,24 @@ const query = ref('')
 const taskQuery = useTasks(() => ({params: {q: query.value, sort_by: ['done']}}), {enabled: () => query.value !== ''})
 const foundTasks = taskQuery.tasks
 function findTasks(value: string) { query.value = value }
+
+const SUGGESTION_COUNT = 10
+const suggestionsRequested = ref(false)
+const suggestionQuery = useTasks(() => ({
+	project: props.projectId,
+	params: {
+		sort_by: ['updated'],
+		order_by: ['desc'],
+		// One extra so dropping the current task still leaves a full list.
+		per_page: SUGGESTION_COUNT + 1,
+	},
+}), {enabled: () => suggestionsRequested.value && query.value === ''})
+const suggestedTasks = computed(() => suggestionQuery.tasks.value
+	.filter(t => t.id !== props.taskId)
+	.slice(0, SUGGESTION_COUNT))
+const isSearching = computed(() => query.value === ''
+	? suggestionQuery.isFetching.value
+	: taskQuery.isFetching.value)
 
 function sortTasksForRelationSearch(tasks: ITask[]) {
 	return [...tasks].sort((a, b) => {
@@ -287,7 +309,9 @@ const mappedRelatedTasks = computed(() => Object.entries(relatedTasks.value).map
 		kind: kind as IRelationKind,
 	}),
 ))
-const mappedFoundTasks = computed(() => sortTasksForRelationSearch(foundTasks.value.filter(t => t.id !== props.taskId)))
+const mappedFoundTasks = computed(() => query.value === ''
+	? suggestedTasks.value
+	: sortTasksForRelationSearch(foundTasks.value.filter(t => t.id !== props.taskId)))
 
 
 const saved = ref(false)
@@ -341,20 +365,15 @@ async function removeTaskRelation() {
 	}
 }
 
+async function markAsDone(task: ITask, done: boolean) {
+	const result = await setDone(task, done, {related: true})
+	if (result) notifyTaskCompletion(result)
+}
+
 async function createAndRelateTask(title: string) {
 	const newTask = await createNewTask({title, project_id: props.projectId})
 	newTaskRelation.task = newTask
 	await addTaskRelation()
-}
-
-async function toggleTaskDone(task: ITask) {
-	await updateTask.mutateAsync({...task, id: task.id!})
-	
-	if (task.done) {
-		playPopSound()
-	}
-	
-	success({message: t('task.detail.updateSuccess')})
 }
 </script>
 

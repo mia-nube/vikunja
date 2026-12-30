@@ -19,12 +19,15 @@ package config
 import (
 	"crypto/rand"
 	"fmt"
+	"maps"
+	"math"
 	"net/url"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 	_ "time/tzdata" // Imports time zone data instead of relying on the os
@@ -32,6 +35,7 @@ import (
 	"code.vikunja.io/api/pkg/log"
 
 	"github.com/c2h5oh/datasize"
+	"github.com/spf13/cast"
 	"github.com/spf13/viper"
 )
 
@@ -71,6 +75,7 @@ const (
 	ServiceEnablePublicTeams              Key = `service.enablepublicteams`
 	ServiceBcryptRounds                   Key = `service.bcryptrounds`
 	ServiceEnableOpenIDTeamUserOnlySearch Key = `service.enableopenidteamusersearch`
+	ServiceRestrictSearchToExternalTeams  Key = `service.restrictsearchtoexternalteams`
 	ServiceIPExtractionMethod             Key = `service.ipextractionmethod`
 	ServiceTrustedProxies                 Key = `service.trustedproxies`
 
@@ -121,6 +126,7 @@ const (
 
 	LegalImprintURL Key = `legal.imprinturl`
 	LegalPrivacyURL Key = `legal.privacyurl`
+	Legal           Key = `legal`
 
 	DatabaseType                  Key = `database.type`
 	DatabaseHost                  Key = `database.host`
@@ -149,6 +155,7 @@ const (
 	MailerQueuelength   Key = `mailer.queuelength`
 	MailerQueueTimeout  Key = `mailer.queuetimeout`
 	MailerForceSSL      Key = `mailer.forcessl`
+	MailerForceStartTLS Key = `mailer.forcestarttls`
 
 	RedisEnabled  Key = `redis.enabled`
 	RedisHost     Key = `redis.host`
@@ -206,6 +213,7 @@ const (
 	MigrationClaimTimeout              Key = `migration.claimtimeout`
 	MigrationMaxCSVRows                Key = `migration.maxcsvrows`
 	MigrationMaxItems                  Key = `migration.maxitems`
+	MigrationMaxUserStorage            Key = `migration.maxuserstorage`
 	MigrationVikunjaFileMaxSize        Key = `migration.vikunjafile.maxsize`
 	MigrationVikunjaFileMaxFiles       Key = `migration.vikunjafile.maxfiles`
 	MigrationVikunjaFileMaxUserStorage Key = `migration.vikunjafile.maxuserstorage`
@@ -229,6 +237,9 @@ const (
 	MetricsUsername Key = `metrics.username`
 	MetricsPassword Key = `metrics.password`
 	MetricsPprof    Key = `metrics.pprof`
+
+	HealthUsername Key = `health.username`
+	HealthPassword Key = `health.password`
 
 	DefaultSettingsAvatarProvider              Key = `defaultsettings.avatar_provider`
 	DefaultSettingsAvatarFileID                Key = `defaultsettings.avatar_file_id`
@@ -415,6 +426,7 @@ func initDefaultConfig() {
 	ServiceEnablePublicTeams.setDefault(false)
 	ServiceBcryptRounds.setDefault(11)
 	ServiceEnableOpenIDTeamUserOnlySearch.setDefault(false)
+	ServiceRestrictSearchToExternalTeams.setDefault(false)
 	ServiceIPExtractionMethod.setDefault("direct")
 	ServiceTrustedProxies.setDefault("")
 
@@ -466,6 +478,7 @@ func initDefaultConfig() {
 	MailerQueuelength.setDefault(100)
 	MailerQueueTimeout.setDefault(30)
 	MailerForceSSL.setDefault(false)
+	MailerForceStartTLS.setDefault(false)
 	MailerAuthType.setDefault("plain")
 	// Redis
 	RedisEnabled.setDefault(false)
@@ -519,9 +532,9 @@ func initDefaultConfig() {
 	MigrationClaimTimeout.setDefault("5m")
 	MigrationMaxCSVRows.setDefault(100000)
 	MigrationMaxItems.setDefault(100000)
+	MigrationMaxUserStorage.setDefault("1GB")
 	MigrationVikunjaFileMaxSize.setDefault("256MB")
 	MigrationVikunjaFileMaxFiles.setDefault(10000)
-	MigrationVikunjaFileMaxUserStorage.setDefault("1GB")
 	// Avatar
 	AvatarGravaterExpiration.setDefault(3600)
 	AvatarGravatarBaseURL.setDefault("https://www.gravatar.com")
@@ -537,7 +550,7 @@ func initDefaultConfig() {
 	// Settings
 	DefaultSettingsAvatarProvider.setDefault("initials")
 	DefaultSettingsOverdueTaskRemindersEnabled.setDefault(true)
-	DefaultSettingsOverdueTaskRemindersTime.setDefault("9:00")
+	DefaultSettingsOverdueTaskRemindersTime.setDefault("09:00")
 	// Webhook
 	WebhooksEnabled.setDefault(true)
 	WebhooksTimeoutSeconds.setDefault(30)
@@ -572,6 +585,77 @@ func migrateDeprecatedWebhookKeys() {
 	if proxyPassword := WebhooksProxyPassword.GetString(); proxyPassword != "" && OutgoingRequestsProxyPassword.GetString() == "" {
 		log.Warningf("Config key %q is deprecated and will be removed in a future release. Please use %q instead.", WebhooksProxyPassword, OutgoingRequestsProxyPassword)
 		OutgoingRequestsProxyPassword.Set(proxyPassword)
+	}
+}
+
+func migrateDeprecatedMigrationKeys() {
+	// The new key has a default, so only InConfig tells whether it was set.
+	if maxUserStorage := MigrationVikunjaFileMaxUserStorage.GetString(); maxUserStorage != "" && !viper.InConfig(string(MigrationMaxUserStorage)) {
+		log.Warningf("Config key %q is deprecated and will be removed in a future release. Please use %q instead.", MigrationVikunjaFileMaxUserStorage, MigrationMaxUserStorage)
+		MigrationMaxUserStorage.Set(maxUserStorage)
+	}
+}
+
+func warnDeprecatedLegalKeys() {
+	deprecated := []Key{
+		LegalImprintURL,
+		LegalPrivacyURL,
+	}
+	for _, k := range deprecated {
+		if k.GetString() != "" {
+			log.Warningf("Config key %q is deprecated and will be removed in a future release. Please use %q with a text and url instead.", k, Legal+".<link key>")
+		}
+	}
+}
+
+// LegalLink is one legal.<link key> entry.
+type LegalLink struct {
+	Text string
+	URL  string
+}
+
+// GetLegalLinks returns the legal.<link key> entries sorted by key, skipping incomplete ones.
+func GetLegalLinks() []LegalLink {
+	found := make(map[string]LegalLink)
+	collectLegalLinks(viper.GetStringMap(string(Legal)), "", found)
+
+	keys := slices.Sorted(maps.Keys(found))
+	links := make([]LegalLink, 0, len(keys))
+	for _, key := range keys {
+		links = append(links, found[key])
+	}
+	return links
+}
+
+// Env vars split at every underscore, so VIKUNJA_LEGAL_TERMS_OF_SERVICE_URL
+// arrives as legal.terms.of.service.url. Rejoin the path to get the link key back.
+func collectLegalLinks(node map[string]any, prefix string, found map[string]LegalLink) {
+	for key, value := range node {
+		path := key
+		if prefix != "" {
+			path = prefix + "_" + key
+		}
+
+		// Skips the deprecated imprinturl/privacyurl, which are plain strings.
+		child, err := cast.ToStringMapE(value)
+		if err != nil {
+			continue
+		}
+
+		_, hasText := child["text"]
+		_, hasURL := child["url"]
+		if !hasText && !hasURL {
+			collectLegalLinks(child, path, found)
+			continue
+		}
+
+		link := LegalLink{
+			Text: cast.ToString(child["text"]),
+			URL:  cast.ToString(child["url"]),
+		}
+		if link.Text != "" && link.URL != "" {
+			found[path] = link
+		}
 	}
 }
 
@@ -794,6 +878,8 @@ func InitConfig() {
 	}
 
 	migrateDeprecatedWebhookKeys()
+	migrateDeprecatedMigrationKeys()
+	warnDeprecatedLegalKeys()
 
 	generateServiceSecretIfEmpty()
 
@@ -858,6 +944,11 @@ func InitConfig() {
 		DefaultSettingsTimezone.Set(ServiceTimeZone.GetString())
 	}
 
+	// Older sample configs shipped "9:00"; the frontend's time input needs HH:MM.
+	if t, err := time.Parse("15:04", DefaultSettingsOverdueTaskRemindersTime.GetString()); err == nil {
+		DefaultSettingsOverdueTaskRemindersTime.Set(t.Format("15:04"))
+	}
+
 	publicURL := strings.TrimSuffix(ServicePublicURL.GetString(), "/")
 	CorsOrigins.Set(append(CorsOrigins.GetStringSlice(), publicURL))
 
@@ -883,13 +974,29 @@ func SetMaxFileSizeMBytesFromString(size string) error {
 		return err
 	}
 
-	maxFileSizeInBytes = uint64(maxSize.MBytes())
+	if maxSize == 0 {
+		log.Warningf("files.maxsize is zero, using the default of 20 MiB")
+	}
+	maxFileSizeInBytes = maxSize.Bytes()
 	return nil
 }
 
+// GetMaxFileSizeInMBytes is retained for plugins.
 func GetMaxFileSizeInMBytes() uint64 {
+	return (GetMaxFileSizeInBytes() + uint64(datasize.MB) - 1) / uint64(datasize.MB)
+}
+
+func GetMaxFileSizeInBytes() uint64 {
 	if maxFileSizeInBytes == 0 {
-		return 20
+		return 20 << 20
 	}
 	return maxFileSizeInBytes
+}
+
+// Signed readers need one extra byte to detect oversized input.
+func MaxFileReadSize() int64 { return int64(min(GetMaxFileSizeInBytes(), math.MaxInt64-1)) }
+
+func MaxUploadBodyBytes() int64 {
+	const overhead = 2 << 20
+	return min(MaxFileReadSize(), math.MaxInt64-overhead) + overhead
 }

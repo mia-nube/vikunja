@@ -7,16 +7,15 @@
 			class="tiptap__wrapper"
 			:class="{'tiptap__wrapper-is-editing': isEditing}"
 		>
-			<!-- Using v-show instead of v-if to avoid unmounting which causes race condition
-			 with tiptap's DOM manipulation. See: https://github.com/ueberdosis/tiptap/issues/7342 -->
+			<!-- Keep the controls mounted after first edit to avoid https://github.com/ueberdosis/tiptap/issues/7342. -->
 			<EditorToolbar
-				v-if="editor"
+				v-if="editor && hasStartedEditing"
 				v-show="isEditing"
 				:editor="editor"
 				@imageUploadClicked="triggerImageInput"
 			/>
 			<BubbleMenu
-				v-if="editor"
+				v-if="editor && hasStartedEditing"
 				v-show="isEditing"
 				:editor="editor"
 				:should-show="showTextBubbleMenu"
@@ -84,7 +83,7 @@
 				</div>
 			</BubbleMenu>
 			<BubbleMenu
-				v-if="editor"
+				v-if="editor && hasStartedEditing"
 				v-show="isEditing"
 				plugin-key="imageBubbleMenu"
 				:editor="editor"
@@ -152,7 +151,7 @@
 					{{ $t('misc.save') }}
 				</BaseButton>
 			</li>
-			<li v-if="!isEditing">
+			<li v-if="!isEditing && isEditEnabled">
 				<BaseButton
 					class="done-edit"
 					@click="() => setEdit()"
@@ -199,7 +198,7 @@ import {BubbleMenu} from '@tiptap/vue-3/menus'
 import Mention from '@tiptap/extension-mention'
 
 import {taskLinkCurrentProjectIdKey} from './taskLinkContext'
-import {createEditorExtensions} from './editorExtensions'
+import {createEditorExtensions, parseEditorHTML} from './editorExtensions'
 import mentionSuggestionSetup from './mention/mentionSuggestion'
 import MentionUser from './mention/MentionUser.vue'
 import ImageLightbox from '@/components/misc/ImageLightbox.vue'
@@ -259,7 +258,12 @@ type Mode = 'edit' | 'preview'
 
 const internalMode = ref<Mode>('preview')
 const isEditing = computed(() => internalMode.value === 'edit' && props.isEditEnabled)
+const hasStartedEditing = ref(false)
 const contentHasChanged = ref<boolean>(false)
+
+watch(isEditing, editing => {
+	if (editing) hasStartedEditing.value = true
+})
 
 // TipTap crashes when inserting an image into an empty editor.
 // To work around this, we're inserting an element first, then insert the image, then remove the element.
@@ -331,6 +335,8 @@ if (props.enableMentions && props.projectId > 0) {
 if (props.enableDiscardShortcut) {
 	extensions.push(Extension.create({
 		name: 'escapeKey',
+		// Below the suggestion plugins, so Escape closes an open slash or emoji menu instead of discarding the edit.
+		priority: 1,
 
 		addKeyboardShortcuts() {
 			return {
@@ -420,10 +426,10 @@ function bubbleSave() {
 }
 
 function exitEditMode() {
-	editor.value?.commands.setContent(lastSavedState, {
+	editor.value?.chain().setMeta('preventAutolink', true).setContent(parseEditorHTML(editor.value, lastSavedState), {
 		...defaultSetContentOptions,
 		emitUpdate: false,
-	})
+	}).run()
 
 	// Clear draft from localStorage when discarding changes
 	if (props.storageKey) {
@@ -629,10 +635,10 @@ onMounted(async () => {
 		if (draft && isEditorContentEmpty(modelValue.value)) {
 			// Only load draft if current content is empty
 			// Set content and force edit mode for immediate editing
-			editor.value?.commands.setContent(draft, {
+			editor.value?.chain().setMeta('preventAutolink', true).setContent(parseEditorHTML(editor.value, draft), {
 				...defaultSetContentOptions,
 				emitUpdate: false,
-			})
+			}).run()
 			internalMode.value = 'edit'
 			// The normalized HTML, not the raw draft: a mismatch would make the
 			// modelValue watcher reset the editor into preview mode.
@@ -652,10 +658,10 @@ onBeforeUnmount(() => {
 
 function setModeAndValue(value: string) {
 	internalMode.value = isEditorContentEmpty(value) ? 'edit' : 'preview'
-	editor.value?.commands.setContent(value, {
+	editor.value?.chain().setMeta('preventAutolink', true).setContent(parseEditorHTML(editor.value, value), {
 		...defaultSetContentOptions,
 		emitUpdate: false,
-	})
+	}).run()
 }
 
 // Replace the editor content with a reply draft (prefilled blockquote + empty
@@ -663,7 +669,7 @@ function setModeAndValue(value: string) {
 // Returns synchronously after the next tick to let DOM updates settle.
 async function setReplyContent(value: string) {
 	if (!editor.value) return
-	editor.value.commands.setContent(value, {
+	editor.value.commands.setContent(parseEditorHTML(editor.value, value), {
 		...defaultSetContentOptions,
 		emitUpdate: false,
 	})

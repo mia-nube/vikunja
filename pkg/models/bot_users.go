@@ -53,7 +53,7 @@ func (b *BotUser) Create(s *xorm.Session, a web.Auth) error {
 	}
 	b.User = *created
 	b.Status = &b.User.Status
-	return nil
+	return user.AttachBotOwners(s, &b.User)
 }
 
 // ReadAll returns all bots owned by the calling user.
@@ -76,8 +76,13 @@ func (b *BotUser) ReadAll(s *xorm.Session, a web.Auth, search string, page int, 
 	if err != nil {
 		return nil, 0, 0, err
 	}
+	users := make([]*user.User, 0, len(bots))
 	for _, bot := range bots {
 		bot.Status = &bot.User.Status
+		users = append(users, &bot.User)
+	}
+	if err := user.AttachBotOwners(s, users...); err != nil {
+		return nil, 0, 0, err
 	}
 	return bots, len(bots), total, nil
 }
@@ -90,7 +95,7 @@ func (b *BotUser) ReadOne(s *xorm.Session, a web.Auth) error {
 	}
 	b.User = *u
 	b.Status = &b.User.Status
-	return nil
+	return user.AttachBotOwners(s, &b.User)
 }
 
 // Update allows a narrow set of fields to be changed on an owned bot.
@@ -109,6 +114,9 @@ func (b *BotUser) Update(s *xorm.Session, a web.Auth) error {
 
 	oldStatus := existing.Status
 	if b.Status != nil && *b.Status != oldStatus {
+		if oldStatus == user.StatusAccountLocked || *b.Status == user.StatusAccountLocked {
+			return ErrGenericForbidden{}
+		}
 		existing.Status = *b.Status
 		cols = append(cols, "status")
 	}
@@ -120,7 +128,15 @@ func (b *BotUser) Update(s *xorm.Session, a web.Auth) error {
 		cols = append(cols, "username")
 	}
 
-	if _, err = s.ID(existing.ID).Cols(cols...).Update(existing); err != nil {
+	query := s.ID(existing.ID)
+	if existing.Status != oldStatus {
+		query = query.And("status = ?", oldStatus)
+	}
+	changed, err := query.Cols(cols...).Update(existing)
+	if err == nil && existing.Status != oldStatus && changed == 0 {
+		return ErrGenericForbidden{}
+	}
+	if err != nil {
 		return err
 	}
 	if existing.Status != oldStatus {
@@ -133,7 +149,7 @@ func (b *BotUser) Update(s *xorm.Session, a web.Auth) error {
 	}
 	b.User = *existing
 	b.Status = &b.User.Status
-	return nil
+	return user.AttachBotOwners(s, &b.User)
 }
 
 // Delete completely removes the bot user and all associated data.
@@ -148,7 +164,7 @@ func (b *BotUser) Delete(s *xorm.Session, a web.Auth) error {
 // getOwnedBot loads a bot in any status, so owners can manage disabled or
 // locked bots. Missing, non-bot and foreign ids are indistinguishable.
 func getOwnedBot(s *xorm.Session, id int64, owner *user.User) (*user.User, error) {
-	bot, err := loadAdminTargetUser(s, id)
+	bot, err := GetUserAsAdmin(s, id)
 	if err != nil {
 		return nil, err
 	}

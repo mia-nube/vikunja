@@ -230,13 +230,7 @@
 		},
 		"delete": {
 			"title": "Izbriši \"{project}\"",
-			"header": "Izbriši ta projekt",
-			"text1": "Ali ste prepričani, da želite izbrisati ta projekt in vso njegovo vsebino?",
-			"text2": "To vključuje vse naloge in GA NI MOGOČE RAZVELJAVITI!",
-			"success": "Projekt je bil uspešno izbrisan.",
-			"tasksToDelete": "S tem bo nepreklicno odstranjeno približno {count} nalog.",
-			"tasksAndChildProjectsToDelete": "S tem bo nepreklicno odstranjeno cca. {tasks} nalog in {projects} projektov.",
-			"noTasksToDelete": "Ta projekt ne vsebuje nobenih nalog, zato ga lahko varno izbrišete."
+			"header": "Izbriši ta projekt"
 		},
 		"duplicate": {
 			"title": "Podvoji ta projekt",
@@ -536,7 +530,6 @@
 		"custom": "Po meri",
 		"id": "ID",
 		"created": "Ustvarjeno ob",
-		"createdBy": "Ustvaril {0}",
 		"actions": "Dejanja",
 		"cannotBeUndone": "Tega ni mogoče razveljaviti!"
 	},
@@ -707,34 +700,11 @@
 			"updated": "Posodobil {0}",
 			"doneAt": "Končal {0}",
 			"updateSuccess": "Naloga je bila uspešno shranjena.",
-			"deleteSuccess": "Naloga je bila uspešno izbrisana.",
 			"belongsToProject": "Ta naloga pripada projektu '{project}'",
 			"due": "Rok {at}",
-			"organization": "Organizacija",
-			"management": "Poslovanje",
-			"dateAndTime": "Datum in čas",
-			"delete": {
-				"header": "Izbriši nalogo",
-				"text1": "Ste prepričani, da želite izbrisati to nalogo?",
-				"text2": "S tem boste odstranili tudi vse priloge, opomnike in relacije, povezane s to nalogo in tega ni mogoče razveljaviti!"
-			},
 			"actions": {
-				"assign": "Dodeli uporabniku",
-				"label": "Dodaj oznako",
-				"priority": "Nastavi prioriteto",
-				"dueDate": "Nastavi datum zapadlosti",
-				"startDate": "Nastavi začetni datum",
-				"endDate": "Nastavi končni datum",
-				"reminders": "Nastavi opomnike",
-				"repeatAfter": "Nastavi interval ponavljanja",
-				"percentDone": "Nastavi napredek",
-				"attachments": "Dodaj priloge",
-				"relatedTasks": "Dodaj relacijo",
 				"moveProject": "Premakni",
-				"color": "Nastavi barvo",
-				"delete": "Izbriši",
-				"favorite": "Dodaj med priljubljene",
-				"unfavorite": "Odstrani iz priljubljenih"
+				"delete": "Izbriši"
 			}
 		},
 		"attributes": {
@@ -869,9 +839,6 @@
 			"dateAndTime": "Datum in čas"
 		},
 		"repeat": {
-			"everyDay": "Vsak dan",
-			"everyWeek": "Vsak teden",
-			"every30d": "Vsakih 30 dni",
 			"mode": "Način ponavljanja",
 			"monthly": "Mesečno",
 			"fromCurrentDate": "Od datuma dokončanja",
@@ -999,10 +966,6 @@
 			"projects": "Pomakni se do projektov"
 		}
 	},
-	"update": {
-		"available": "Na voljo je nova posodobitev!",
-		"do": "Posodobi zdaj"
-	},
 	"menu": {
 		"edit": "Uredi",
 		"archive": "Arhiviraj",
@@ -1039,7 +1002,6 @@
 	"quickActions": {
 		"commands": "Ukazi",
 		"placeholder": "Začni tipkati ukaz ali poišči…",
-		"hint": "Za omejitev iskanja na projekt lahko uporabite {project}. Združite {project} ali {label} (oznake) z iskalno poizvedbo, da poiščete nalogo s temi oznakami ali v tem projektu. Uporabite {assignee} samo za iskanje ekip.",
 		"tasks": "Naloge",
 		"projects": "Projekti",
 		"teams": "Ekipe",
