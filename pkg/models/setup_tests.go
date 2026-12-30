@@ -14,6 +14,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
+// Modified by mia·nube on 2026-12-30: the test schema has every registered table.
+
 package models
 
 import (
@@ -23,7 +25,6 @@ import (
 	"code.vikunja.io/api/pkg/db"
 	"code.vikunja.io/api/pkg/log"
 	"code.vikunja.io/api/pkg/mail"
-	"code.vikunja.io/api/pkg/notifications"
 )
 
 var syncTestTables sync.Once
@@ -38,11 +39,9 @@ func SetupTests() {
 	}
 
 	syncTestTables.Do(func() {
-		tables := []interface{}{}
-		tables = append(tables, GetTables()...)
-		tables = append(tables, notifications.GetTables()...)
-
-		if err := x.Sync2(tables...); err != nil {
+		// Modified by mia·nube on 2026-12-30: every registered table, because
+		// packages that import this one take part in deleting a user.
+		if err := x.Sync2(db.RegisteredTables()...); err != nil {
 			log.Fatal(err)
 		}
 

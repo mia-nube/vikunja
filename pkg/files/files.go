@@ -14,6 +14,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
+// Modified by mia·nube on 2026-12-30: removals fail loudly and can be collected until the commit.
+
 package files
 
 import (
@@ -212,9 +214,12 @@ var collectedRemovals sync.Map
 // remove is called. DeleteOnCommit alone can only log a failed removal, because
 // the row is gone for good by then; remove returns it while the caller can still
 // roll back. Call it as the last step before the commit, and stop in any case.
+// Inside another CollectRemovals of s both do nothing: the outer one removes.
 func CollectRemovals(s *xorm.Session) (remove func() error, stop func()) {
 	held := &[]*File{}
-	collectedRemovals.Store(s, held)
+	if _, nested := collectedRemovals.LoadOrStore(s, held); nested {
+		return func() error { return nil }, func() {}
+	}
 	remove = func() error {
 		for _, f := range *held {
 			if err := f.removeBlob(); err != nil {

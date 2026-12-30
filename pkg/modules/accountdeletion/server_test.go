@@ -38,6 +38,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"xorm.io/xorm/schemas"
 )
 
 const (
@@ -297,6 +298,75 @@ func TestRefusalsChangeNothing(t *testing.T) {
 		db.AssertExists(t, "projects", map[string]interface{}{"id": p.ID}, false)
 		db.AssertExists(t, "task_attachments", map[string]interface{}{"file_id": fileID}, false)
 	})
+}
+
+func TestAProfileFileThatStaysIsNotDeleted(t *testing.T) {
+	for _, column := range []string{"export_file_id", "avatar_file_id"} {
+		t.Run(column, func(t *testing.T) {
+			setup(t)
+			u := insertUser(t, "stuck", subject, issuer)
+			s := db.NewSession()
+			defer s.Close()
+			f, err := files.CreateWithSession(s, bytes.NewReader([]byte("mine")), "mine", 4, u)
+			require.NoError(t, err)
+			_, err = s.Table("users").Where("id = ?", u.ID).Update(map[string]interface{}{column: f.ID})
+			require.NoError(t, err)
+			require.NoError(t, s.Commit())
+			files.FailRemoveForTest(t, errors.New("read-only"))
+
+			code, body := post("/user/delete", subject, issuer)
+			assert.Equal(t, http.StatusInternalServerError, code)
+			assert.JSONEq(t, `{"error":"failed"}`, body)
+			db.AssertExists(t, "users", map[string]interface{}{"id": u.ID, column: f.ID}, false)
+			db.AssertExists(t, "files", map[string]interface{}{"id": f.ID}, false)
+		})
+	}
+}
+
+func TestTheOnlyAdminsRefuseTogether(t *testing.T) {
+	setup(t)
+	first, second := insertUser(t, "before", subject, oldIssuer), insertUser(t, "after", subject, issuer)
+	fileID := attach(t, first, insertProject(t, first, 0))
+	s := db.NewSession()
+	defer s.Close()
+	_, err := s.Table("users").Where("id > 0").Update(map[string]interface{}{"is_admin": false})
+	require.NoError(t, err)
+	_, err = s.Table("users").In("id", first.ID, second.ID).Update(map[string]interface{}{"is_admin": true})
+	require.NoError(t, err)
+	require.NoError(t, s.Commit())
+
+	for _, path := range []string{"/user/lookup", "/user/delete"} {
+		code, body := post(path, subject, issuer, oldIssuer)
+		assert.Equal(t, http.StatusConflict, code, path)
+		assert.JSONEq(t, `{"error":"last_admin"}`, body, path)
+	}
+	db.AssertExists(t, "users", map[string]interface{}{"id": first.ID}, false)
+	assert.True(t, fileIsStored(fileID), "the stored bytes must still be there")
+}
+
+func TestALaterErrorKeepsTheFilesOfTheFirst(t *testing.T) {
+	if db.Type() != schemas.SQLITE {
+		t.Skip("the trigger is written for SQLite")
+	}
+	setup(t)
+	first, second := insertUser(t, "before", subject, oldIssuer), insertUser(t, "after", subject, issuer)
+	fileID := attach(t, first, insertProject(t, first, 0))
+	exec := func(query string) {
+		s := db.NewSession()
+		defer s.Close()
+		_, err := s.Exec(query)
+		require.NoError(t, err)
+		require.NoError(t, s.Commit())
+	}
+	exec("CREATE TRIGGER keep_user BEFORE DELETE ON users WHEN OLD.username = 'after' BEGIN SELECT RAISE(ABORT, 'kept'); END")
+	t.Cleanup(func() { exec("DROP TRIGGER keep_user") })
+
+	code, _ := post("/user/delete", subject, issuer, oldIssuer)
+	assert.Equal(t, http.StatusInternalServerError, code)
+	db.AssertExists(t, "users", map[string]interface{}{"id": first.ID}, false)
+	db.AssertExists(t, "users", map[string]interface{}{"id": second.ID}, false)
+	db.AssertExists(t, "files", map[string]interface{}{"id": fileID}, false)
+	assert.True(t, fileIsStored(fileID), "the stored bytes must still be there")
 }
 
 // Stored bytes do not come back with a rollback, so a refusal for a later user

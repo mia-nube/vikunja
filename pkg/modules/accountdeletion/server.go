@@ -45,6 +45,7 @@ import (
 	"code.vikunja.io/api/pkg/config"
 	"code.vikunja.io/api/pkg/db"
 	"code.vikunja.io/api/pkg/events"
+	"code.vikunja.io/api/pkg/files"
 	"code.vikunja.io/api/pkg/log"
 	"code.vikunja.io/api/pkg/models"
 	"code.vikunja.io/api/pkg/user"
@@ -207,10 +208,11 @@ func find(s *xorm.Session, i *identity) ([]*user.User, error) {
 
 // checkAll returns the refusal of the first user that must not be deleted.
 func checkAll(s *xorm.Session, users []*user.User) error {
+	// Together: each of two last admins alone would still leave the other one.
+	if err := user.GuardLastAdmin(s, users...); err != nil {
+		return err
+	}
 	for _, u := range users {
-		if err := user.GuardLastAdmin(s, u); err != nil {
-			return err
-		}
 		if err := models.CheckUserDeletable(s, u); err != nil {
 			return err
 		}
@@ -270,19 +272,20 @@ func removeAll(ctx context.Context, i *identity) (count int, err error) {
 	if err != nil {
 		return 0, err
 	}
-	// All of them before the first deletion: a rollback restores the rows of an
-	// already deleted user, but not the stored files.
 	if err = checkAll(s, users); err != nil {
 		return 0, err
 	}
+	// The stored files of all of them go last: a rollback restores the rows of
+	// an already deleted user, but not the files.
+	removeFiles, stop := files.CollectRemovals(s)
+	defer stop()
 	for _, u := range users {
-		// Again, because deleting the one before may have made this the last.
-		if err = user.GuardLastAdmin(s, u); err != nil {
-			return 0, err
-		}
 		if err = models.DeleteUser(s, u); err != nil {
 			return 0, err
 		}
+	}
+	if err = removeFiles(); err != nil {
+		return 0, err
 	}
 	if err = s.Commit(); err != nil {
 		return 0, err

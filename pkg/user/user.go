@@ -14,6 +14,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
+// Modified by mia·nube on 2026-12-30: GuardLastAdmin takes several targets.
+
 package user
 
 import (
@@ -889,13 +891,17 @@ func SetUserStatus(s *xorm.Session, user *User, status Status) (err error) {
 
 // GuardLastAdmin refuses demoting or deleting the last reachable admin; only active, non-deletion-scheduled admins count since the rest cannot log in.
 // SELECT ... FOR UPDATE closes the TOCTOU race between concurrent demotions on MySQL (xorm only emits it for MySQL; SQLite serializes writes, postgres relies on serializable isolation).
-func GuardLastAdmin(s *xorm.Session, target *User) error {
-	if !target.IsAdmin {
-		return nil
+// Modified by mia·nube on 2026-12-30: takes several targets, for removing them together.
+func GuardLastAdmin(s *xorm.Session, targets ...*User) error {
+	var removed int64
+	for _, target := range targets {
+		// A target that is not in the counted "reachable admin" set doesn't
+		// change the invariant.
+		if target.IsAdmin && target.Status == StatusActive && target.DeletionScheduledAt.IsZero() {
+			removed++
+		}
 	}
-	// target is not in the counted "reachable admin" set — removing them
-	// doesn't change the invariant, so the guard is a no-op.
-	if target.Status != StatusActive || !target.DeletionScheduledAt.IsZero() {
+	if removed == 0 {
 		return nil
 	}
 
@@ -910,7 +916,7 @@ func GuardLastAdmin(s *xorm.Session, target *User) error {
 	if err != nil {
 		return err
 	}
-	if count <= 1 {
+	if count <= removed {
 		return ErrLastAdmin{}
 	}
 	return nil

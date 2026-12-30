@@ -228,8 +228,13 @@ func TestDeleteUserMiaNubeSharedData(t *testing.T) {
 		_, err = s.Insert(&Webhook{TargetURL: "https://example.com/hook", Events: []string{"task.created"}, ProjectID: project.ID, CreatedByID: gone.ID})
 		require.NoError(t, err)
 
+		_, err = s.Insert(&TaskReference{TaskID: task.ID, URL: "https://example.com/personal", Title: "personal reference", CreatedByID: gone.ID})
+		require.NoError(t, err)
+
 		soloTeam := &Team{Name: "solo team", CreatedByID: gone.ID}
 		_, err = s.Insert(soloTeam)
+		require.NoError(t, err)
+		_, err = s.Insert(&UserInviteLinkTeam{InviteLinkID: 1, TeamID: soloTeam.ID})
 		require.NoError(t, err)
 		_, err = s.Insert(&TeamMember{TeamID: soloTeam.ID, UserID: gone.ID, Admin: true})
 		require.NoError(t, err)
@@ -277,7 +282,9 @@ func TestDeleteUserMiaNubeSharedData(t *testing.T) {
 		db.AssertMissing(t, "users_projects", map[string]interface{}{"user_id": gone.ID})
 		db.AssertMissing(t, "link_shares", map[string]interface{}{"shared_by_id": gone.ID})
 		db.AssertMissing(t, "webhooks", map[string]interface{}{"created_by_id": gone.ID})
+		db.AssertMissing(t, "task_references", map[string]interface{}{"created_by_id": gone.ID})
 		db.AssertMissing(t, "teams", map[string]interface{}{"id": soloTeam.ID})
+		db.AssertMissing(t, "user_invite_link_teams", map[string]interface{}{"team_id": soloTeam.ID})
 		db.AssertMissing(t, "teams", map[string]interface{}{"created_by_id": gone.ID})
 		db.AssertMissing(t, "team_members", map[string]interface{}{"user_id": gone.ID})
 		db.AssertMissing(t, "sessions", map[string]interface{}{"user_id": gone.ID})
@@ -857,7 +864,6 @@ func TestDeleteUser_RemovesExportAndAvatarFiles(t *testing.T) {
 		s, avatar := setup(t)
 
 		require.NoError(t, DeleteUser(s, &user.User{ID: 4}))
-		assertBlobExists(t, 1)
 		require.NoError(t, s.Commit())
 		events.DispatchPending(context.Background(), s)
 
@@ -881,6 +887,10 @@ func TestDeleteUser_RemovesExportAndAvatarFiles(t *testing.T) {
 	})
 	t.Run("keeps files when the deletion rolls back", func(t *testing.T) {
 		s, _ := setup(t)
+		// Modified by mia·nube on 2026-12-30: DeleteUser removes the files as its
+		// last step, so only a caller that collects them itself can still go back.
+		_, stop := files.CollectRemovals(s)
+		defer stop()
 
 		require.NoError(t, DeleteUser(s, &user.User{ID: 4}))
 		require.NoError(t, s.Rollback())

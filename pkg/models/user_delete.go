@@ -45,7 +45,7 @@ import (
 // reassigned. The user's residue on data that is kept — comments (and the
 // reactions on them), attachments and their stored files, labels, saved
 // filters with their views, buckets and task positions, link shares, created
-// teams, time entries, unread markers, OAuth codes, user tokens, TOTP and
+// teams, task references, time entries, unread markers, OAuth codes, user tokens, TOTP and
 // notifications — is removed, and a failed storage delete of an attachment
 // fails the deletion instead of being logged.
 // Modified by mia·nube on 2026-12-30: on the v2.9.1 merge, projects in the trash
@@ -359,10 +359,11 @@ func deleteUserResidue(s *xorm.Session, u *user.User, plan *userDeletionPlan) (e
 	// still in stays, without a creator. Team admin rights live on the
 	// membership rows, so clearing the creator transfers nothing.
 	for _, teamID := range plan.emptyTeams {
-		for _, bean := range []any{&TeamMember{}, &TeamProject{}} {
-			if _, err = s.Where("team_id = ?", teamID).Delete(bean); err != nil {
-				return err
-			}
+		if _, err = s.Where("team_id = ?", teamID).Delete(&TeamMember{}); err != nil {
+			return err
+		}
+		if err = DeleteTeamShares(s, []int64{teamID}); err != nil {
+			return err
 		}
 		if _, err = s.ID(teamID).Delete(&Team{}); err != nil {
 			return err
@@ -387,6 +388,7 @@ func deleteUserResidue(s *xorm.Session, u *user.User, plan *userDeletionPlan) (e
 		// Webhooks the user owns go below. One another user has taken over stays;
 		// one without an owner still belongs to its creator.
 		{builder.Or(builder.Eq{"created_by_id": u.ID, "owner_id": 0}, builder.Eq{"user_id": u.ID}), &Webhook{}},
+		{builder.Eq{"created_by_id": u.ID}, &TaskReference{}},
 		{builder.Eq{"user_id": u.ID}, &TimeEntry{}},
 		{builder.Eq{"user_id": u.ID}, &TaskUnreadStatus{}},
 		{builder.Eq{"user_id": u.ID}, &OAuthCode{}},
@@ -399,16 +401,30 @@ func deleteUserResidue(s *xorm.Session, u *user.User, plan *userDeletionPlan) (e
 			return err
 		}
 	}
+	for _, remove := range userDataRemovers {
+		if err = remove(s, u.ID); err != nil {
+			return err
+		}
+	}
 
 	return nil
+}
+
+var userDataRemovers []func(s *xorm.Session, userID int64) error
+
+// OnUserDeletion lets a package that imports this one remove what it stores
+// about a user, inside the transaction of DeleteUser. Call it from init.
+func OnUserDeletion(remove func(s *xorm.Session, userID int64) error) {
+	userDataRemovers = append(userDataRemovers, remove)
 }
 
 // DeleteUser completely removes a user and all their associated projects and tasks.
 // This action is irrevocable.
 // Public to allow deletion from the CLI.
 //
-// It returns *ErrUserOwnsSharedResources, before removing any stored file, when the deletion would have to remove or reassign data that other
-// users rely on. Like any other error, the caller must roll back the session.
+// It returns *ErrUserOwnsSharedResources, before removing any stored file, when
+// the deletion would have to remove or reassign data that other users rely on.
+// Like any other error, the caller must roll back the session.
 func DeleteUser(s *xorm.Session, u *user.User) (err error) {
 	ownedBots := []*user.User{}
 	if err = s.Where("bot_owner_id = ?", u.ID).Find(&ownedBots); err != nil {
@@ -523,12 +539,15 @@ func deleteUserFiles(s *xorm.Session, userID int64) error {
 		fileIDs = append(fileIDs, u.AvatarFileID)
 	}
 
-	// Blob removal can't roll back, so it waits for the commit.
 	for _, id := range fileIDs {
-		events.OnCommit(s, func() error {
-			deleteFileInNewSession(id)
-			return nil
-		})
+		if id == 0 {
+			continue
+		}
+		// DeleteUser holds the stored file back and removes it with the others.
+		err = (&files.File{ID: id}).DeleteOnCommit(s)
+		if err != nil && !files.IsErrFileDoesNotExist(err) {
+			return err
+		}
 	}
 
 	return nil

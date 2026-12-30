@@ -14,6 +14,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
+// Modified by mia·nube on 2026-12-30: RegisteredTables, for the test schema.
+
 package db
 
 import (
@@ -64,6 +66,12 @@ var registeredTables []interface{}
 // only operate on known Vikunja tables.
 func RegisterTables(tables []interface{}) {
 	registeredTables = append(registeredTables, tables...)
+}
+
+// RegisteredTables returns the registered table beans.
+// Added by mia·nube on 2026-12-30: for a test schema with the tables of every linked package.
+func RegisteredTables() []interface{} {
+	return registeredTables
 }
 
 // RegisteredTableNames returns the table names of all registered Vikunja tables.
