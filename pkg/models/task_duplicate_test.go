@@ -26,6 +26,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"xorm.io/xorm"
 )
 
 func TestTaskDuplicate(t *testing.T) {
@@ -128,5 +129,73 @@ func TestTaskDuplicate(t *testing.T) {
 		}
 		_, err := td.CanCreate(s, &user.User{ID: 1})
 		assert.True(t, IsErrProjectIsArchived(err))
+	})
+}
+
+// Added by mia·nube on 2026-12-30.
+func TestDuplicatesKeepLinkAttachments(t *testing.T) {
+	link := func(t *testing.T, s *xorm.Session) *TaskAttachment {
+		t.Helper()
+		ta := &TaskAttachment{TaskID: 1, LinkProvider: "testdrive", LinkRef: "ref-1", LinkName: "plan.pdf", LinkSize: 42, LinkMime: "application/pdf", CreatedByID: 1}
+		_, err := s.Insert(ta)
+		require.NoError(t, err)
+		return ta
+	}
+	assertCopied := func(t *testing.T, s *xorm.Session, taskID int64) {
+		t.Helper()
+		got := []*TaskAttachment{}
+		require.NoError(t, s.Where("task_id = ? AND link_provider = ?", taskID, "testdrive").Find(&got))
+		require.Len(t, got, 1)
+		assert.Equal(t, "ref-1", got[0].LinkRef)
+		assert.Equal(t, "plan.pdf", got[0].LinkName)
+		assert.Equal(t, int64(42), got[0].LinkSize)
+		assert.Equal(t, "application/pdf", got[0].LinkMime)
+		assert.Zero(t, got[0].FileID)
+	}
+	u := &user.User{ID: 1}
+
+	t.Run("task", func(t *testing.T) {
+		db.LoadAndAssertFixtures(t)
+		files.InitTestFileFixtures(t)
+		s := db.NewSession()
+		defer s.Close()
+		link(t, s)
+		td := &TaskDuplicate{TaskID: 1}
+		require.NoError(t, td.Create(s, u))
+		assertCopied(t, s, td.Task.ID)
+	})
+	t.Run("project", func(t *testing.T) {
+		db.LoadAndAssertFixtures(t)
+		files.InitTestFileFixtures(t)
+		s := db.NewSession()
+		defer s.Close()
+		link(t, s)
+		pd := &ProjectDuplicate{ProjectID: 1}
+		can, err := pd.CanCreate(s, u)
+		require.NoError(t, err)
+		require.True(t, can)
+		require.NoError(t, pd.Create(s, u))
+		original, copied := &Task{}, &Task{}
+		_, err = s.ID(1).Get(original)
+		require.NoError(t, err)
+		has, err := s.Where("project_id = ? AND title = ?", pd.Project.ID, original.Title).Get(copied)
+		require.NoError(t, err)
+		require.True(t, has)
+		assertCopied(t, s, copied.ID)
+	})
+	t.Run("deleting a link touches no file", func(t *testing.T) {
+		db.LoadAndAssertFixtures(t)
+		s := db.NewSession()
+		defer s.Close()
+		ta := link(t, s)
+		before, err := s.Count(&files.File{})
+		require.NoError(t, err)
+		require.NoError(t, (&TaskAttachment{ID: ta.ID, TaskID: 1}).Delete(s, u))
+		after, err := s.Count(&files.File{})
+		require.NoError(t, err)
+		assert.Equal(t, before, after)
+		has, err := s.ID(ta.ID).Exist(&TaskAttachment{})
+		require.NoError(t, err)
+		assert.False(t, has)
 	})
 }

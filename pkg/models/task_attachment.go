@@ -144,6 +144,18 @@ func (*TaskAttachment) TableName() string {
 
 // DuplicateTo links an already authorized attachment to a new task.
 func (ta *TaskAttachment) DuplicateTo(s *xorm.Session, taskID int64, a web.Auth) (*TaskAttachment, error) {
+	// Modified by mia·nube on 2026-12-30: a link has no file to share, so the reference is copied.
+	if ta.IsLink() {
+		duplicate := &TaskAttachment{
+			TaskID:       taskID,
+			LinkProvider: ta.LinkProvider,
+			LinkRef:      ta.LinkRef,
+			LinkName:     ta.LinkName,
+			LinkSize:     ta.LinkSize,
+			LinkMime:     ta.LinkMime,
+		}
+		return duplicate, duplicate.attachLink(s, a)
+	}
 	file := &files.File{ID: ta.FileID}
 	if err := file.LoadFileMetaByID(lockingSession(s)); err != nil {
 		return nil, err
@@ -313,30 +325,19 @@ func CreateLinkTaskAttachment(s *xorm.Session, a web.Auth, taskID int64, link *L
 	ta.LinkSize = link.Size
 	ta.LinkMime = link.Mime
 
-	ta.CreatedBy, err = GetUserOrLinkShareUser(s, a)
-	if err != nil {
+	if err = ta.attachLink(s, a); err != nil {
 		return nil, err
 	}
-	ta.CreatedByID = ta.CreatedBy.ID
-
-	if _, err = s.Insert(ta); err != nil {
-		return nil, err
-	}
-
-	ta.hydrateLinkFile()
-
-	task, err := GetTaskByIDSimple(s, ta.TaskID)
-	if err != nil {
-		return nil, err
-	}
-
-	events.DispatchOnCommit(s, &TaskAttachmentCreatedEvent{
-		Task:       &task,
-		Attachment: ta,
-		Doer:       ta.CreatedBy,
-	})
-
 	return ta, nil
+}
+
+// attachLink stores a link attachment the way attachFile stores an upload.
+func (ta *TaskAttachment) attachLink(s *xorm.Session, a web.Auth) error {
+	if err := ta.attachFile(s, &files.File{}, a); err != nil {
+		return err
+	}
+	ta.hydrateLinkFile()
+	return nil
 }
 
 // Modified by mia·nube on 2026-11-03: on the v2.7.1 merge, upstream replaced
