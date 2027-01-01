@@ -196,17 +196,19 @@ func TestTrashedProjects(t *testing.T) {
 		db.AssertMissing(t, "files", map[string]interface{}{"id": fileID})
 		assert.False(t, fileIsStored(fileID), "the stored bytes must be gone")
 	})
-	t.Run("refuse when others could restore them", func(t *testing.T) {
+	t.Run("go even if others could restore them", func(t *testing.T) {
 		setup(t)
 		u := insertUser(t, "sharer", subject, issuer)
 		p := insertProject(t, u, 1)
 		trash(t, p, u)
-		for _, path := range []string{"/user/lookup", "/user/delete"} {
-			code, body := post(path, subject, issuer)
-			assert.Equal(t, http.StatusConflict, code, path)
-			assert.JSONEq(t, `{"error":"shared_resources"}`, body, path)
-		}
-		db.AssertExists(t, "projects", map[string]interface{}{"id": p.ID, "owner_id": u.ID}, false)
+		code, body := post("/user/lookup", subject, issuer)
+		assert.Equal(t, http.StatusOK, code)
+		assert.JSONEq(t, `{"state":"present"}`, body)
+		code, body = post("/user/delete", subject, issuer)
+		assert.Equal(t, http.StatusOK, code)
+		assert.JSONEq(t, `{"state":"deleted"}`, body)
+		db.AssertMissing(t, "projects", map[string]interface{}{"id": p.ID})
+		db.AssertMissing(t, "users", map[string]interface{}{"id": u.ID})
 	})
 }
 

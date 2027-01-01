@@ -48,8 +48,8 @@ import (
 // teams, task references, time entries, unread markers, OAuth codes, user tokens, TOTP and
 // notifications — is removed, and a failed storage delete of an attachment
 // fails the deletion instead of being logged.
-// Modified by mia·nube on 2026-12-30: on the v2.9.1 merge, projects in the trash
-// count like any other: they go with their files, and a shared one refuses.
+// Modified by mia·nube on 2027-01-01: the user's projects in the trash go with
+// their files and sub-projects, shared or not. Only live ones can refuse.
 
 // User deletion must happen here in this packaage because we want to delete everything associated to this user.
 // Because most of these things are managed in the models package, using them has to happen here.
@@ -145,14 +145,63 @@ func (err *ErrUserOwnsSharedResources) HTTPError() web.HTTPError {
 	}
 }
 
-// countWhere includes the trash: whoever can reach a project can restore it.
+// countWhere leaves out what is in the trash.
 func countWhere(s *xorm.Session, bean any, query string, args ...any) (int64, error) {
-	return s.Unscoped().Where(query, args...).Count(bean)
+	return s.Where(query, args...).Count(bean)
+}
+
+// lockOwnedProjects returns the user's projects, trashed ones included, and locks
+// them with all their sub-projects, other owners' too. Until the deletion ends
+// nobody can restore, trash or hand over what the checks below have read.
+func lockOwnedProjects(s *xorm.Session, u *user.User) (owned []*Project, err error) {
+	ids := []int64{}
+	err = s.Table("project_ancestors").
+		Join("INNER", "projects", "projects.id = project_ancestors.ancestor_id").
+		Where(builder.Eq{"projects.owner_id": u.ID}).
+		Distinct("project_ancestors.project_id").
+		Find(&ids)
+	if err != nil {
+		return nil, err
+	}
+	tree := []*Project{}
+	err = lockingSession(s).
+		Unscoped().
+		Where(builder.Or(builder.In("id", ids), builder.Eq{"owner_id": u.ID})).
+		OrderBy("id asc").
+		Find(&tree)
+	for _, p := range tree {
+		if p.OwnerID == u.ID {
+			owned = append(owned, p)
+		}
+	}
+	return owned, err
 }
 
 // ownedProjectIsShared reports whether deleting p (and with it its child
-// projects) would remove something another user can reach or owns.
+// projects) would remove something another user can reach or owns. What is in the
+// trash below a trashed p does not count, everything else does.
 func ownedProjectIsShared(s *xorm.Session, p *Project, u *user.User) (bool, error) {
+	othersBelow := builder.And(
+		builder.Eq{"project_ancestors.ancestor_id": p.ID},
+		builder.Neq{"projects.owner_id": u.ID},
+	)
+	if !p.DeletedAt.IsZero() {
+		othersBelow = othersBelow.And(builder.IsNull{"projects.deleted_at"})
+	}
+	n, err := s.Table("project_ancestors").
+		Join("INNER", "projects", "projects.id = project_ancestors.project_id").
+		Where(othersBelow).
+		Count()
+	if err != nil {
+		return false, err
+	}
+	if n > 0 {
+		return true, nil
+	}
+	if !p.DeletedAt.IsZero() {
+		return false, nil
+	}
+
 	checks := []struct {
 		bean  any
 		query string
@@ -160,7 +209,6 @@ func ownedProjectIsShared(s *xorm.Session, p *Project, u *user.User) (bool, erro
 	}{
 		{&ProjectUser{}, "project_id = ? AND user_id != ?", []any{p.ID, u.ID}},
 		{&TeamProject{}, "project_id = ?", []any{p.ID}},
-		{&Project{}, "parent_project_id = ? AND owner_id != ?", []any{p.ID, u.ID}},
 		{&user.User{}, "default_project_id = ? AND id != ?", []any{p.ID, u.ID}},
 	}
 	for _, c := range checks {
@@ -174,7 +222,8 @@ func ownedProjectIsShared(s *xorm.Session, p *Project, u *user.User) (bool, erro
 	}
 
 	// A project inside another user's project is reachable by everyone who
-	// can reach that parent.
+	// can reach that parent. A live one below a trashed parent should not exist;
+	// if it does, it refuses, because shares on that parent are not checked.
 	if parentID := p.parentID(); parentID != 0 {
 		n, err := countWhere(s, &Project{}, "id = ? AND owner_id = ?", parentID, u.ID)
 		if err != nil {
@@ -200,9 +249,8 @@ func planUserDeletion(s *xorm.Session, u *user.User) (plan *userDeletionPlan, er
 	plan = &userDeletionPlan{}
 	constraint := &ErrUserOwnsSharedResources{UserID: u.ID}
 
-	owned := []*Project{}
-	// Including the trash, whose projects would otherwise be left without an owner.
-	if err = s.Unscoped().Where("owner_id = ?", u.ID).OrderBy("id asc").Find(&owned); err != nil {
+	owned, err := lockOwnedProjects(s, u)
+	if err != nil {
 		return nil, err
 	}
 	ownedIDs := make(map[int64]bool, len(owned))

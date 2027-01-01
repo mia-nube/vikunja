@@ -35,6 +35,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"xorm.io/xorm"
+	"xorm.io/xorm/schemas"
 )
 
 // Modified by mia·nube on 2026-11-17: the TestDeleteUserMiaNube* tests and
@@ -56,6 +57,15 @@ func insertDeletionTestFile(t *testing.T, s *xorm.Session, owner *user.User, nam
 	f, err := files.CreateWithSession(s, bytes.NewReader(content), name, uint64(len(content)), owner)
 	require.NoError(t, err)
 	return f
+}
+
+func insertTrashedSubProject(t *testing.T, s *xorm.Session, owner *user.User, parentID int64) *Project {
+	t.Helper()
+	p := &Project{Title: "trashed sub-project", OwnerID: owner.ID, ParentProjectID: &parentID}
+	insertTestProject(t, s, p)
+	_, err := s.ID(p.ID).Delete(&Project{})
+	require.NoError(t, err)
+	return p
 }
 
 func assertStoredFileAbsent(t *testing.T, fileID int64) {
@@ -400,7 +410,7 @@ func TestDeleteUser(t *testing.T) {
 	})
 	// Modified by mia·nube on 2026-12-30: upstream runs the trash and identity
 	// cases with user 6, whose shared projects refuse the deletion here, and
-	// hands a shared trashed project over instead of refusing.
+	// hands a shared trashed project over instead of deleting it.
 	t.Run("purges the user's trashed projects", func(t *testing.T) {
 		db.LoadAndAssertFixtures(t)
 		files.InitTestFileFixtures(t)
@@ -446,30 +456,99 @@ func TestDeleteUser(t *testing.T) {
 		assert.Contains(t, doers, int64(46))
 		assert.Nil(t, doers[45], "the system purges")
 	})
-	t.Run("a shared trashed project refuses the deletion", func(t *testing.T) {
+	t.Run("trashed projects go even if others can reach them or own a sub-project in the trash", func(t *testing.T) {
 		db.LoadAndAssertFixtures(t)
 		s := db.NewSession()
 		defer s.Close()
 		notifications.Fake()
 		t.Cleanup(notifications.Unfake)
 
+		// 45 is trashed, 46 below it belongs to user 1, and 47 below that to the deleted user again.
 		u := insertDeletionTestUser(t, s, "shared-trash-owner")
-		_, err := s.Table("projects").In("id", []int64{
-			45,
-			46,
-		}).Update(map[string]any{"owner_id": u.ID})
+		_, err := s.Table("projects").Where("id = ?", 45).Update(map[string]any{"owner_id": u.ID})
 		require.NoError(t, err)
-		_, err = s.Insert(&ProjectUser{
-			ProjectID:  45,
-			UserID:     4,
-			Permission: PermissionRead,
-		})
+		_, err = s.Insert(&ProjectUser{ProjectID: 45, UserID: 4, Permission: PermissionAdmin})
+		require.NoError(t, err)
+		_, err = s.Insert(&TeamProject{ProjectID: 45, TeamID: 1, Permission: PermissionRead})
+		require.NoError(t, err)
+		nested := insertTrashedSubProject(t, s, u, 46)
+		background := insertDeletionTestFile(t, s, u, "background.jpg")
+		_, err = s.Table("projects").Where("id = ?", nested.ID).Update(map[string]any{"background_file_id": background.ID})
 		require.NoError(t, err)
 
-		deletionRefused(t, DeleteUser(s, u))
-		deletionRefused(t, CheckUserDeletable(s, u))
+		require.NoError(t, CheckUserDeletable(s, u))
+		require.NoError(t, DeleteUser(s, u))
+		require.NoError(t, s.Commit())
+		for _, id := range []int64{45, 46, nested.ID} {
+			db.AssertMissing(t, "projects", map[string]interface{}{"id": id})
+			db.AssertMissing(t, "users_projects", map[string]interface{}{"project_id": id})
+			db.AssertMissing(t, "team_projects", map[string]interface{}{"project_id": id})
+		}
+		assertStoredFileAbsent(t, background.ID)
+		db.AssertMissing(t, "users", map[string]interface{}{"id": u.ID})
+		db.AssertExists(t, "users", map[string]interface{}{"id": 4}, false)
 	})
-	t.Run("a trashed sub-project under someone else's trashed parent refuses the deletion", func(t *testing.T) {
+	t.Run("someone else's trashed sub-project below a live project refuses the deletion", func(t *testing.T) {
+		db.LoadAndAssertFixtures(t)
+		s := db.NewSession()
+		defer s.Close()
+		notifications.Fake()
+		t.Cleanup(notifications.Unfake)
+
+		u := insertDeletionTestUser(t, s, "live-parent-owner")
+		live := &Project{Title: "live", OwnerID: u.ID}
+		insertTestProject(t, s, live)
+		own := &Project{Title: "own, between", OwnerID: u.ID, ParentProjectID: &live.ID}
+		insertTestProject(t, s, own)
+		theirs := insertTrashedSubProject(t, s, &user.User{ID: 4}, own.ID)
+
+		deletionRefused(t, CheckUserDeletable(s, u))
+		deletionRefused(t, DeleteUser(s, u))
+		require.NoError(t, s.Commit())
+		db.AssertExists(t, "projects", map[string]interface{}{"id": theirs.ID}, false)
+	})
+	t.Run("a live project below a shared trashed one refuses the deletion", func(t *testing.T) {
+		db.LoadAndAssertFixtures(t)
+		s := db.NewSession()
+		defer s.Close()
+		notifications.Fake()
+		t.Cleanup(notifications.Unfake)
+
+		u := insertDeletionTestUser(t, s, "live-below-trash-owner")
+		_, err := s.Table("projects").In("id", []int64{45, 46}).Update(map[string]any{"owner_id": u.ID})
+		require.NoError(t, err)
+		_, err = s.Table("projects").Where("id = ?", 46).Update(map[string]any{"deleted_at": nil})
+		require.NoError(t, err)
+		_, err = s.Insert(&ProjectUser{ProjectID: 45, UserID: 4, Permission: PermissionRead})
+		require.NoError(t, err)
+
+		deletionRefused(t, CheckUserDeletable(s, u))
+		deletionRefused(t, DeleteUser(s, u))
+	})
+	t.Run("nobody can restore a sub-project while the deletion runs", func(t *testing.T) {
+		if db.Type() != schemas.POSTGRES {
+			t.Skip("SQLite has one writer")
+		}
+		db.LoadAndAssertFixtures(t)
+		s := db.NewSession()
+		defer s.Close()
+		u := insertDeletionTestUser(t, s, "lock-owner")
+		_, err := s.Table("projects").Where("id = ?", 45).Update(map[string]any{"owner_id": u.ID})
+		require.NoError(t, err)
+		require.NoError(t, s.Commit())
+
+		deleting := db.NewSession()
+		defer deleting.Close()
+		require.NoError(t, CheckUserDeletable(deleting, u))
+
+		restoring := db.NewSession()
+		defer restoring.Close()
+		_, err = restoring.Exec("SET LOCAL lock_timeout = '300ms'")
+		require.NoError(t, err)
+		_, err = restoring.Table("projects").Where("id = ?", 46).Update(map[string]any{"deleted_at": nil})
+		require.ErrorContains(t, err, "lock timeout")
+	})
+	t.Run("a trashed sub-project under someone else's trashed parent goes, the parent stays", func(t *testing.T) {
 		db.LoadAndAssertFixtures(t)
 		s := db.NewSession()
 		defer s.Close()
@@ -480,9 +559,32 @@ func TestDeleteUser(t *testing.T) {
 		_, err := s.Table("projects").Where("id = ?", 46).Update(map[string]any{"owner_id": u.ID})
 		require.NoError(t, err)
 
-		deletionRefused(t, DeleteUser(s, u))
+		require.NoError(t, DeleteUser(s, u))
+		require.NoError(t, s.Commit())
+		db.AssertMissing(t, "projects", map[string]interface{}{"id": 46})
+		db.AssertExists(t, "projects", map[string]interface{}{"id": 45, "owner_id": 1}, false)
 	})
-	t.Run("someone else's trashed sub-project refuses the deletion", func(t *testing.T) {
+	t.Run("a live shared project refuses, and the trash is untouched then", func(t *testing.T) {
+		db.LoadAndAssertFixtures(t)
+		s := db.NewSession()
+		defer s.Close()
+		notifications.Fake()
+		t.Cleanup(notifications.Unfake)
+
+		u := insertDeletionTestUser(t, s, "live-share-owner")
+		_, err := s.Table("projects").In("id", []int64{45, 46}).Update(map[string]any{"owner_id": u.ID})
+		require.NoError(t, err)
+		live := &Project{Title: "live and shared", OwnerID: u.ID}
+		insertTestProject(t, s, live)
+		_, err = s.Insert(&ProjectUser{ProjectID: live.ID, UserID: 4, Permission: PermissionRead})
+		require.NoError(t, err)
+
+		deletionRefused(t, CheckUserDeletable(s, u))
+		deletionRefused(t, DeleteUser(s, u))
+		require.NoError(t, s.Commit())
+		db.AssertExists(t, "projects", map[string]interface{}{"id": 45, "owner_id": u.ID}, false)
+	})
+	t.Run("someone else's live sub-project below a trashed project refuses the deletion", func(t *testing.T) {
 		db.LoadAndAssertFixtures(t)
 		s := db.NewSession()
 		defer s.Close()
@@ -492,7 +594,12 @@ func TestDeleteUser(t *testing.T) {
 		u := insertDeletionTestUser(t, s, "trash-parent-owner")
 		_, err := s.Table("projects").Where("id = ?", 45).Update(map[string]any{"owner_id": u.ID})
 		require.NoError(t, err)
+		_, err = s.Table("projects").Where("id = ?", 46).Update(map[string]any{"owner_id": u.ID})
+		require.NoError(t, err)
+		parentID := int64(46)
+		insertTestProject(t, s, &Project{Title: "live, two levels down", OwnerID: 4, ParentProjectID: &parentID})
 
+		deletionRefused(t, CheckUserDeletable(s, u))
 		deletionRefused(t, DeleteUser(s, u))
 	})
 	t.Run("a file a duplicated task still uses stays", func(t *testing.T) {
